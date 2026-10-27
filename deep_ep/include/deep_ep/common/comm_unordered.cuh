@@ -33,6 +33,10 @@ namespace deep_ep::elastic::comm::unordered {
 // mode there.
 inline constexpr bool kNcclHasThreadPut = EP_NCCL_RUNTIME_VERSION >= NCCL_VERSION(2, 32, 6);
 
+inline constexpr bool kNcclFillsAbortFlag = EP_NCCL_RUNTIME_VERSION >= NCCL_VERSION(2, 33, 0);
+
+static constexpr uint32_t kAbortCheckSpinMask = (uint32_t{1} << 20) - 1;
+
 // A signal can be backed by a counter this many bits wide, so it wraps while the shadow it is
 // compared against keeps counting. Conservative: it must not exceed the narrowest counter any
 // backend uses, and must stay above the largest delta a wait can have outstanding.
@@ -45,6 +49,39 @@ __device__ __forceinline__ int64_t signal_delta(const uint64_t& signal, const ui
     constexpr int64_t kRange = int64_t{1} << kNumSignalBits;
     const int64_t diff = static_cast<int64_t>((signal - base) & (kRange - 1));
     return diff < kRange / 2 ? diff : diff - kRange;
+}
+
+__device__ __forceinline__ void report_abort_and_trap() {
+    printf("DeepEP wait aborted, the communicator abort flag is set\n");
+    const auto stop = clock64() + kNumOneSecCycles;
+    while (clock64() < stop) {}
+    ptx::trap();
+    __builtin_unreachable();
+}
+
+template <int64_t kNumTimeoutCycles, typename func_t>
+__device__ __forceinline__ void timeout_while(const handle::NCCLGin& gin, const bool& condition,
+                                              const func_t& func) {
+    if constexpr (kNcclFillsAbortFlag) {
+        uint32_t num_spins = 0;
+        comm::timeout_while<kNumTimeoutCycles>(condition, [&](const bool& is_last_check) {
+            if (func(is_last_check))
+                return true;
+            if ((++num_spins & kAbortCheckSpinMask) == 0) {
+                const auto abort_flag = gin.nccl_dev_comm.abortFlag;
+                if (abort_flag != nullptr and ptx::ld_volatile<uint32_t>(abort_flag) != 0)
+                    report_abort_and_trap();
+            }
+            return false;
+        });
+    } else {
+        comm::timeout_while<kNumTimeoutCycles>(condition, func);
+    }
+}
+
+template <int64_t kNumTimeoutCycles, typename func_t>
+__device__ __forceinline__ void timeout_while(const handle::NCCLGin& gin, const func_t& func) {
+    timeout_while<kNumTimeoutCycles, func_t>(gin, true, func);
 }
 
 template <int64_t kNumTimeoutCycles, typename gin_t, typename coop_t>
