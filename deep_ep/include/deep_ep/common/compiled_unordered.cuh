@@ -30,6 +30,8 @@ constexpr int kDebugCheckSyncDelay = 1 << 4;
 constexpr int kDebugCheckSyncDelayWaits = 1 << 5;
 // `1` and `all` leave these checks off, as they change the timing of the kernels
 constexpr int kUnorderedDebugChecksByNameOnly = kDebugCheckSyncDelay | kDebugCheckSyncDelayWaits;
+constexpr int kDebugCheckAbortFlag = 1 << 6;   // Read the communicator abort flag in the waits of the unordered kernels
+constexpr bool kCheckAbortFlag = (kDebugChecks & kDebugCheckAbortFlag) != 0;
 
 struct DebugCheckName {
     const char* name;
@@ -39,6 +41,7 @@ constexpr DebugCheckName kUnorderedDebugCheckNames[] = {{"queue", kDebugCheckGin
                                                        {"token_integrity", kDebugCheckTokens},
                                                        {"token_sync", kDebugCheckTokenSync},
                                                        {"sync_delay", kDebugCheckSyncDelay},
-                                                       {"sync_delay_waits", kDebugCheckSyncDelayWaits}};
+                                                       {"sync_delay_waits", kDebugCheckSyncDelayWaits},
+                                                       {"abort_flag", kDebugCheckAbortFlag}};
 
 } // namespace deep_ep
