@@ -21,6 +21,18 @@
 // Channel-to-QP mapping and GIN barrier for the unordered hybrid kernels
 namespace deep_ep::elastic::comm::unordered {
 
+// NCCL_VERSION_CODE of the NCCL the kernel runs on: the JIT passes it from `ncclGetVersion()`
+// (csrc/jit/compiler.hpp); a compile without the JIT falls back to the header's own version.
+#ifndef EP_NCCL_RUNTIME_VERSION
+#define EP_NCCL_RUNTIME_VERSION NCCL_VERSION_CODE
+#endif
+
+// Thread-exclusive GIN handles (NCCL_GIN_RESOURCE_SHARING_THREAD) need the thread-exclusive Put of
+// NVIDIA/nccl ad35c997, first released in 2.32.6. An older NCCL runs a THREAD handle down the
+// GPU-shared path, which is slower than CTA on a QP one SM owns, so such a handle keeps the mapped
+// mode there.
+inline constexpr bool kNcclHasThreadPut = EP_NCCL_RUNTIME_VERSION >= NCCL_VERSION(2, 32, 6);
+
 // A signal can be backed by a counter this many bits wide, so it wraps while the shadow it is
 // compared against keeps counting. Conservative: it must not exceed the narrowest counter any
 // backend uses, and must stay above the largest delta a wait can have outstanding.
@@ -115,6 +127,16 @@ __device__ __forceinline__ std::pair<int, ncclGinResourceSharingMode> get_qp_mod
         return {qp_idx, kSharingCTA};
     else
         return {qp_idx, kSharingGrid};
+}
+
+// QP and sharing mode for one lane that posts every put of its SM, on the SM's first channel's QP.
+// On a QP the SM owns (CTA in `get_qp_mode`) the handle is thread-exclusive where the NCCL has the
+// thread-exclusive put, and on a QP shared across SMs it keeps the GPU-shared mode.
+template <int kNumSMs, int kNumQPs, int kNumChannelsPerSM, bool kWithNotifyWarps = false>
+__device__ __forceinline__ std::pair<int, ncclGinResourceSharingMode> get_single_lane_qp_mode(const int& sm_idx) {
+    const auto [qp_idx, mode] = get_qp_mode<kNumSMs, kNumQPs, kNumChannelsPerSM, kWithNotifyWarps>(sm_idx, 0);
+    const bool thread_exclusive = mode == NCCL_GIN_RESOURCE_SHARING_CTA and kNcclHasThreadPut;
+    return {qp_idx, thread_exclusive ? NCCL_GIN_RESOURCE_SHARING_THREAD : mode};
 }
 
 // Companion to `get_qp_mode`: within a QP, gives a unique per-channel signal id
