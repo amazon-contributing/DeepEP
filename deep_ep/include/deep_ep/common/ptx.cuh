@@ -44,6 +44,14 @@ __forceinline__ __device__ int get_lane_idx() {
     return lane_idx;
 }
 
+// The warp index read through an `asm volatile`, which the compiler neither folds nor merges with an
+// earlier `get_warp_idx()`, so a value derived from it is rebuilt where it is read
+__forceinline__ __device__ int get_warp_idx_opaque() {
+    unsigned thread_idx;
+    asm volatile("mov.u32 %0, %%tid.x;" : "=r"(thread_idx));
+    return static_cast<int>(thread_idx / 32);
+}
+
 /// Election
 __forceinline__ __device__ int elect_one_sync() {
 #ifndef DISABLE_SM90_FEATURES
