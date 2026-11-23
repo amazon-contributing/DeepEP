@@ -166,6 +166,56 @@ __device__ __forceinline__ int get_per_part_signal_id(
                sm_idx, channel_in_sm_idx) * kNumParts + part_idx;
 }
 
+// The signal half of `nvlink_barrier_wo_local_sync` of comm.cuh, run by one warp. It returns the barrier status
+// that `nvlink_barrier_warp_wait` takes
+// NOTE: keep in sync with comm::nvlink_barrier_wo_local_sync
+template <int kNumRanks>
+__forceinline__ __device__ int nvlink_barrier_warp_signal(
+    const handle::NCCLGin& gin,
+    const layout::WorkspaceLayout& workspace,
+    const int& lane_idx) {
+    const int status = static_cast<int>((*workspace.get_nvl_barrier_counter_ptr()) & 3);
+    const int phase = status & 1, sign = status >> 1;
+    #pragma unroll
+    for (int j = 0; j < math::constexpr_ceil_div(kNumRanks, 32); ++ j) {
+        if (const int i = j * 32 + lane_idx; i < kNumRanks) {
+            const auto dst_ptr =
+                gin.get_sym_ptr<ncclTeamTagLsa>(workspace.get_nvl_barrier_signal_ptr(phase), i);
+            ptx::red_add_rel_sys(dst_ptr, sign ? -1 : 1);
+        }
+    }
+    __syncwarp();
+
+    // Add the phase counter
+    if (lane_idx == 0)
+        atomicAdd(workspace.get_nvl_barrier_counter_ptr(), 1);
+    return status;
+}
+
+// The wait half of `nvlink_barrier_wo_local_sync` of comm.cuh, run by one warp
+// NOTE: keep in sync with comm::nvlink_barrier_wo_local_sync
+template <int kNumRanks, int64_t kNumTimeoutCycles, int kTag>
+__forceinline__ __device__ void nvlink_barrier_warp_wait(
+    const layout::WorkspaceLayout& workspace,
+    const int& rank_idx, const int& lane_idx, const int& status) {
+    const int phase = status & 1, sign = status >> 1;
+    const auto target = sign ? 0 : kNumRanks;
+    timeout_while<kNumTimeoutCycles>(lane_idx == 0, [=](const bool& is_last_check) {
+        const auto signal = ptx::ld_acquire_sys<int>(workspace.get_nvl_barrier_signal_ptr(phase));
+        if (signal == target)
+            return true;
+
+        if (is_last_check) {
+            printf("DeepEP NVLink barrier timeout, tag: %d, nvl: %d, thread: %d, "
+                   "status: %d, signal: %d, phase: %d, target: %d, counter: %llu\n",
+                   kTag, rank_idx, lane_idx, status, signal, phase, target,
+                   *workspace.get_nvl_barrier_counter_ptr());
+        }
+        return false;
+    });
+    __syncwarp();
+}
+
 template <int kNumRanks, int kNumSMs, int kNumThreads, int kNumQPs, int64_t kNumTimeoutCycles,
           typename team_t, int kTag = kDeviceBarrierTag,
           bool kFlushStores = true,
