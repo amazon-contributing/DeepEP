@@ -33,11 +33,14 @@ static gin_alloc::GinResourceConfig configure_unordered_gin(const ncclComm_t& co
 #endif
 
     const int requested = num_allocated_qps == 0 ? gin_alloc::kDefaultGinContextCnt : num_allocated_qps;
-    const int ctx = std::clamp(requested, gin_alloc::kMinGinContextCnt, gin_alloc::kMaxGinContextCnt);
+    const int team_rail_size = ncclTeamRail(comm).nRanks;
+    const int max_ctx = gin_alloc::max_gin_context(team_rail_size);
+    EP_HOST_ASSERT(max_ctx >= gin_alloc::kMinGinContextCnt and "too many rail ranks for the unordered GIN layout");
+    const int ctx = std::clamp(requested, gin_alloc::kMinGinContextCnt, max_ctx);
     if (ctx != requested)
-        printf("[WARN] DeepEP clamped num_allocated_qps from %d to %d: the unordered "
-               "GIN layout supports [%d, %d] contexts (one GIN context supplies one QP)\n",
-               requested, ctx, gin_alloc::kMinGinContextCnt, gin_alloc::kMaxGinContextCnt);
+        printf("[WARN] DeepEP clamped num_allocated_qps from %d to %d: the unordered GIN layout "
+               "supports [%d, %d] GIN contexts on a rail of %d ranks\n",
+               requested, ctx, gin_alloc::kMinGinContextCnt, max_ctx, team_rail_size);
     num_allocated_qps = ctx;
 
     gin_alloc::GinResourceConfig gin_config = {};
@@ -45,19 +48,18 @@ static gin_alloc::GinResourceConfig configure_unordered_gin(const ncclComm_t& co
     if (not with_gin)
         return gin_config;
 
-    const int num_rdma_ranks = ncclTeamRail(comm).nRanks;
-    EP_HOST_ASSERT(num_ranks == ncclTeamLsa(comm).nRanks * num_rdma_ranks);
+    EP_HOST_ASSERT(num_ranks == ncclTeamLsa(comm).nRanks * team_rail_size);
 
     const ncclDevCommRequirements_t default_reqs = NCCL_DEV_COMM_REQUIREMENTS_INITIALIZER;
     reqs.ginContextCount = ctx;
     reqs.ginExclusiveContexts = false;
-    if (num_rdma_ranks > 1) {
+    if (team_rail_size > 1) {
         gin_config = gin_alloc::make_gin_resources(ctx);
         reqs.ginSignalCount = gin_config.gin_indexed_signals_cnt;
     } else {
         reqs.ginSignalCount = default_reqs.ginSignalCount;
     }
-    EP_HOST_ASSERT(gin_config.gin_indexed_signals_cnt >= (num_rdma_ranks - 1) and
+    EP_HOST_ASSERT(gin_config.gin_indexed_signals_cnt >= (team_rail_size - 1) and
                    "GIN indexed-signal budget cannot give each peer rail team a dedicated "
                    "signal; reduce num_allocated_qps to raise the per-context signal count");
 
