@@ -17,9 +17,22 @@
 
 namespace deep_ep::elastic::gin_alloc {
 
-// NCCL GIN: provider resource budget.
-static constexpr int kTotalQPBudget              = 256;
-static constexpr int kMaxGinContextBudget        = 17;
+// The GIN provider's budget per GPU, in QPs. A GIN context opens one data QP, one PutValue QP and one
+// QP per indexed signal, so n contexts with S indexed signals each cost n * (2 + S) QPs
+static constexpr int kGinQPBudget                = 256;
+
+// Indexed signals per context when the budget is split over `gin_context_cnt` contexts
+__forceinline__ __device__ __host__ constexpr int gin_indexed_signals_for(int gin_context_cnt) {
+    return (kGinQPBudget - 2 * gin_context_cnt) / gin_context_cnt;
+}
+
+// Contexts: context 0 serves the notify warps, the others are the data QPs. A kernel on at most
+// n - 1 SMs gives every SM its own data QP (n = num_sms + 1: one each). On more SMs the SMs share them.
+// The default of 13 gives a 12-SM kernel one data QP per SM with 17 signals each, the ceiling of 41
+// one per SM up to 40 SMs with 4 signals each
+static constexpr int kMinGinContextCnt           = 2;
+static constexpr int kMaxGinContextCnt           = 41;
+static constexpr int kDefaultGinContextCnt       = 13;
 
 // Design constant: ScaleOut warps per SM used by the auto-tuner's budget math.
 // Matches the buffer's `!prefer_overlap_with_compute` cap on `num_channels_per_sm`
@@ -28,56 +41,29 @@ static constexpr int kMaxGinContextBudget        = 17;
 // warps-per-context sharing, not a correctness issue.
 static constexpr int kMaxWarpsPerSM              = 4;
 
-// Upper bound on ScaleOut warps used by any single kernel: 55 SMs × 4 warps = 220.
-//
-// Each ScaleOut warp (== channel) needs its own dedicated signal: e.g. when
-// warp0 (channel0) signals its peer channel0 warp on a remote node, it uses a
-// signal reserved for that channel. That same signal is reused for the channel
-// across all nodes in the rail group, so it is shared rail-wide — the signal
-// count scales with the number of channels (warps), not with the number of
-// nodes.
-static constexpr int kMaxSM           = (kTotalQPBudget - 2*kMaxGinContextBudget)/kMaxWarpsPerSM;
-static constexpr int kMaxScaleoutWarps           = kMaxSM * kMaxWarpsPerSM;
+// Each ScaleOut warp (== channel) needs its own indexed signal id on its QP, shared by all nodes of
+// the rail. The signals per context fall as the context count grows, so checking the ceiling covers
+// every count: an SM that owns a data QP always keeps 4 channels
+static_assert(gin_indexed_signals_for(kMaxGinContextCnt) >= kMaxWarpsPerSM,
+              "GIN layout cannot give 4 channels of an SM a dedicated signal id each");
 
 struct GinResourceConfig {
     int gin_indexed_signals_cnt;      // NGinIndexedSignalsPerGinContext (per NCCL context)
     int gin_context_cnt;              // ScaleOut contexts + one Notify context
 };
 
-static constexpr int kMinGinContextCnt           = 2;
-static constexpr int kMaxGinContextCnt           = kMaxGinContextBudget;
-
-// Default context count (== default QP count). 11 contexts -> 21 signals/context.
-// Contexts and signals-per-context are inversely coupled through
-// `gin_indexed_signals_for`, so more QPs means a smaller per-context signal budget. The
-// equivalent alternatives are {5, 6, 7, 8, 9, 14}; everything else loses a part somewhere.
-// Notably 12, 15, 16 and 17 all drop to 3 parts at 12 SMs -- 17 (the provider maximum) leaves
-// only 13 signals/context, and its per-SM QP split puts 4 channels on the busiest QP.
-static constexpr int kDefaultGinContextCnt       = 11;
-
-// Per-context indexed-signal budget, workaround for current limitations in provider.
-__forceinline__ __device__ __host__ constexpr int gin_indexed_signals_for(int gin_context_cnt) {
-    return (kTotalQPBudget - 2 * gin_context_cnt) / gin_context_cnt;
-}
-
 __forceinline__ __device__ __host__ constexpr GinResourceConfig make_gin_resources(int gin_context_cnt) {
     return GinResourceConfig{gin_indexed_signals_for(gin_context_cnt), gin_context_cnt};
 }
 
-// Each ScaleOut warp (== channel) needs its own dedicated indexed signal id, so the total
-// signal budget (ctx * signals/ctx) must cover the worst-case warp count for EVERY legal
-// context count, not just the default. The tightest points are ctx = 13 and ctx = 17, both at
-// 221 against the 220-warp ceiling -- one signal of slack. Do not raise `kMaxSM` /
-// `kMaxWarpsPerSM`, widen the context range, or lower `kTotalQPBudget` without re-checking.
-__forceinline__ __host__ constexpr bool all_gin_context_counts_cover_warps() {
-    for (int ctx = kMinGinContextCnt; ctx <= kMaxGinContextCnt; ++ ctx)
-        if (ctx * gin_indexed_signals_for(ctx) < kMaxScaleoutWarps)
-            return false;
-    return true;
+// The most contexts a rail of `num_rdma_ranks` ranks can have. The GIN barrier runs on context 0 with
+// one indexed signal per peer rank (`gin_barrier_wo_local_sync`), and NCCL gives every context the
+// same signal count, so S >= R - 1 must hold: n * (2 + S) <= 256 with S = R - 1 gives n <= 256 / (R + 1),
+// 41 up to 5 ranks, 28 at 8, 15 at 16
+__forceinline__ __host__ constexpr int max_gin_context_cnt_for_rail(int num_rdma_ranks) {
+    const int cnt = kGinQPBudget / (num_rdma_ranks + 1);
+    return cnt < kMaxGinContextCnt ? cnt : kMaxGinContextCnt;
 }
-static_assert(all_gin_context_counts_cover_warps(),
-              "GIN layout cannot give each ScaleOut warp a dedicated signal id "
-              "for every legal context count");
 
 // Preferred (and workspace-sizing) maximum for per-part signalling.
 static constexpr int kMaxParts = 4;
