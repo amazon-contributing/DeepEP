@@ -856,8 +856,10 @@ hybrid_unordered_dispatch_impl(
             preload_next_token(token_idx + kNumChannels);
 
             // Puts into a peer wait for the entry flag. Lane 0's read decides for the whole warp
-            if (not entry_open)
-                entry_open = ptx::exchange(ptx::ld_acquire_sys<int>(entry_flag_ptr), 0) == kEntryOpen;
+            if (not entry_open) {
+                const int flag = lane_idx == 0 ? ptx::ld_acquire_sys<int>(entry_flag_ptr) : 0;
+                entry_open = ptx::exchange(flag, 0) == kEntryOpen;
+            }
             if (entry_open)
                 flush_full_sub_parts();
             __syncwarp();
@@ -866,6 +868,8 @@ hybrid_unordered_dispatch_impl(
             update_scaleout_tail();
         }
 
+        // The entry barrier no longer orders the TMA stores above. That is safe only because the combine
+        // does not load them over NVLink.
         wait_entry();
         flush_full_sub_parts();
         if (stored_scaleout_tail > coalesce_flushed) {
