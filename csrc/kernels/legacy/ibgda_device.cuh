@@ -12,6 +12,11 @@
 #include <device_host_transport/nvshmem_common_ibgda.h>
 #include <non_abi/device/threadgroup/nvshmemi_common_device_defines.cuh>
 
+#if !defined(EP_FORCE_LEGACY_RC_LAYOUT) && \
+    (!defined(NVSHMEM_VENDOR_MAJOR_VERSION) || !defined(NVSHMEM_VENDOR_MINOR_VERSION))
+#error "NVSHMEM version macros are required to select the IBGDA RC table layout"
+#endif
+
 #include <deep_ep/common/exception.cuh>
 
 #include "utils.cuh"
@@ -80,9 +85,17 @@ __device__ static __forceinline__ nvshmemi_ibgda_device_state_t* ibgda_get_state
 
 __device__ static __forceinline__ nvshmemi_ibgda_device_qp_t* ibgda_get_rc(int pe, int id) {
     auto state = ibgda_get_state();
-    const auto num_rc_per_pe = ibgda_get_state()->num_rc_per_pe;
-    return &state->globalmem
-                .rcs[pe * num_rc_per_pe * state->num_devices_initialized + id % (num_rc_per_pe * state->num_devices_initialized)];
+    const auto num_rc_per_pe = state->num_rc_per_pe;
+    const auto num_qps = num_rc_per_pe * state->num_devices_initialized;
+#if !defined(EP_FORCE_LEGACY_RC_LAYOUT) && \
+    (NVSHMEM_VENDOR_MAJOR_VERSION > 3 || (NVSHMEM_VENDOR_MAJOR_VERSION == 3 && NVSHMEM_VENDOR_MINOR_VERSION >= 5))
+    // NVSHMEM >= 3.5 stores the RC table QP-major, `rcs[qp * npes + pe]`
+    // (see NVSHMEM's own `ibgda_get_rc` and `nvshmemi_ibgda_qp_quiet`).
+    return &state->globalmem.rcs[(id % num_qps) * nvshmemi_device_state_d.npes + pe];
+#else
+    // NVSHMEM <= 3.4 stores it PE-major, `rcs[pe * num_qps + qp]`
+    return &state->globalmem.rcs[pe * num_qps + id % num_qps];
+#endif
 }
 
 __device__ static __forceinline__ void ibgda_lock_acquire(int* lock) {

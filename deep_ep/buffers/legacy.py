@@ -114,8 +114,8 @@ class Buffer:
             os.environ['NVSHMEM_QP_DEPTH'] = str(self.nvshmem_qp_depth)
 
             # Reduce gpu memory usage
-            # 6 default teams + 1 extra team
-            os.environ['NVSHMEM_MAX_TEAMS'] = '7'
+            # NVSHMEM >= 3.5 creates more than 6 default teams, so 7 fails `nvshmem_team_split_strided`
+            os.environ['NVSHMEM_MAX_TEAMS'] = os.environ.get('NVSHMEM_MAX_TEAMS') or '16'
             # Disable NVLink SHARP
             os.environ['NVSHMEM_DISABLE_NVLS'] = '1'
             # NOTES: NVSHMEM initialization requires at least 256 MiB
