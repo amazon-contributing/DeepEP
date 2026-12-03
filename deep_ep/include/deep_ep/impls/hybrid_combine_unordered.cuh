@@ -89,7 +89,7 @@ template <bool kUseExpandedLayout, bool kAllowMultipleReduction,
           int kDebugChecks,
           int kNumScaleupRanksPerLane = math::constexpr_ceil_div(kNumScaleupRanks, 32),
           int kNumScaleupUpdateInterval = 3,
-          int kBatchSize = EP_COMBINE_BATCH_SIZE,
+          int kBatchSize = comm::unordered::kNcclHasThreadPut ? EP_COMBINE_BATCH_SIZE : 12,
           int kProxyRingDepth = kProxyRingDepthDefault,
           int kNumChannelsPerSM = kNumForwardWarps,
           int kNumChannels = kNumChannelsPerSM * kNumSMs,
@@ -791,7 +791,64 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
         }
         __syncwarp();
 
-    } else {
+        if constexpr (not comm::unordered::kNcclHasThreadPut) {
+            EP_STATIC_ASSERT(kNumScaleoutRanks <= 32, "Invalid ranks");
+            int local_expected_count_per_rank[kNumScaleoutRanks] = {};
+            #pragma unroll
+            for (int t_in_channel = lane_idx; t_in_channel < kNumMaxTokensPerChannel; t_in_channel += 32) {
+                const int token_idx = channel_idx + t_in_channel * kNumChannels;
+                if (token_idx >= num_combined_tokens)
+                    continue;
+                int packed_entries[kNumTopk];
+                #pragma unroll
+                for (int k = 0; k < kNumTopk; ++ k)
+                    packed_entries[k] = __ldg(token_map_at_dispatch + token_idx * kNumTopk + k);
+                #pragma unroll
+                for (int k = 0; k < kNumTopk; ++ k) {
+                    const int p = packed_entries[k];
+                    if (p < 0)
+                        continue;
+                    int rank, slot, channel;
+                    unpack_combine_recv_addr(p, rank, slot, channel);
+                    EP_DEVICE_ASSERT(channel == channel_idx);
+                    if (rank == scaleout_rank_idx)
+                        continue;
+                    bool is_duplicate = false;
+                    #pragma unroll
+                    for (int prior_k = 0; prior_k < k; ++ prior_k)
+                        is_duplicate |= (packed_entries[prior_k] == p);
+                    if (not is_duplicate)
+                        local_expected_count_per_rank[rank] += 1;
+                }
+            }
+            int num_expected_arrivals = 0;
+            #pragma unroll
+            for (int r = 0; r < kNumScaleoutRanks; ++ r)
+                num_expected_arrivals += math::ceil_div(ptx::reduce_add(local_expected_count_per_rank[r]), kBatchSize);
+            __syncwarp();
+
+            if (ptx::elect_one_sync()) {
+                const auto signal_id = static_cast<ncclGinSignal_t>(
+                    comm::unordered::get_qp_signal_id<kNumSMs, kNumQPs, kNumChannelsPerSM, true>(sm_idx, forward_warp_idx));
+                const auto shadow_ptr = gin.gin.getSignalShadowPtr(signal_id);
+                const auto target = (*shadow_ptr += static_cast<uint64_t>(num_expected_arrivals));
+                comm::timeout_while<kNumTimeoutCycles>([=](const bool& is_last_check) {
+                    const auto signal = gin.gin.readSignal(signal_id, comm::unordered::kNumSignalBits, cuda::memory_order_acquire);
+                    if (comm::unordered::signal_delta(signal, target) >= 0)
+                        return true;
+                    if (is_last_check) {
+                        printf("DeepEP combine (scale-out wait all) timeout, scale-out: %d/%d, scale-up: %d/%d, "
+                               "channel: %d, signal: %lu, target: %lu\n",
+                               scaleout_rank_idx, kNumScaleoutRanks, scaleup_rank_idx, kNumScaleupRanks,
+                               channel_idx, signal, target);
+                        comm::unordered::report_gin_queue(gin.gin, scaleout_rank_idx, scaleup_rank_idx);
+                    }
+                    return false;
+                });
+            }
+            __syncwarp();
+        }
+    } else if constexpr (comm::unordered::kNcclHasThreadPut) {
         // Count the arrivals this SM must wait for.
         //
         // The rule is "distinct valid non-local packed entries per token", scanned out of
@@ -970,6 +1027,104 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
             });
         }
         __syncwarp();
+    } else {
+#if defined(__CUDA_ARCH__) and (__CUDA_ARCH__ >= 1000)
+        constexpr bool kSingleLaneSweeper = true;
+#else
+        constexpr bool kSingleLaneSweeper = false;
+#endif
+
+        if constexpr (kSingleLaneSweeper) {
+            if (ptx::elect_one_sync()) {
+                int num_forward_warps_done_cnt = 0;
+                unsigned tail[kNumForwardWarps] = {};
+                bool ring_done[kNumForwardWarps] = {};
+                ncclGinSignal_t ring_signal_id[kNumForwardWarps];
+
+                alignas(handle::NCCLGin) unsigned char gin_ctx_storage[kNumForwardWarps * sizeof(handle::NCCLGin)];
+                auto* const gin_ctx = reinterpret_cast<handle::NCCLGin*>(gin_ctx_storage);
+                #pragma unroll
+                for (int forward_warp_idx = 0; forward_warp_idx < kNumForwardWarps; ++ forward_warp_idx) {
+                    ring_signal_id[forward_warp_idx] = static_cast<ncclGinSignal_t>(
+                        comm::unordered::get_qp_signal_id<kNumSMs, kNumQPs, kNumChannelsPerSM, true>(sm_idx, forward_warp_idx));
+                    const auto [qp, mode] =
+                        comm::unordered::get_qp_mode<kNumSMs, kNumQPs, kNumChannelsPerSM, true>(sm_idx, forward_warp_idx);
+                    new (&gin_ctx[forward_warp_idx]) handle::NCCLGin(nccl_dev_comm, nccl_window, qp, mode);
+                }
+
+                while (num_forward_warps_done_cnt < kNumForwardWarps) {
+                    int gin_put_ops = 0;
+
+                    #pragma unroll
+                    for (int forward_warp_idx = 0; forward_warp_idx < kNumForwardWarps; ++ forward_warp_idx) {
+                        if (ring_done[forward_warp_idx])
+                            continue;
+
+                        const unsigned head = ptx::ld_acquire_cta(proxy_ring_layout.get_head(forward_warp_idx));
+
+                        if (tail[forward_warp_idx] == head) {
+                            if (ptx::ld_acquire_cta(proxy_ring_layout.get_done(forward_warp_idx)) == 1 and
+                                tail[forward_warp_idx] == ptx::ld_acquire_cta(proxy_ring_layout.get_head(forward_warp_idx))) {
+                                ring_done[forward_warp_idx] = true;
+                                ++ num_forward_warps_done_cnt;
+                            }
+                            continue;
+                        }
+
+                        const auto& desc = proxy_ring_layout.get_ring(forward_warp_idx)[
+                            tail[forward_warp_idx] % static_cast<unsigned>(kProxyRingDepth)];
+                        gin_ctx[forward_warp_idx].put<ncclTeamTagRail>(
+                            desc.recv_ptr, desc.send_ptr,
+                            desc.num_bytes,
+                            desc.dst,
+                            0,
+                            ncclGin_SignalAdd{ring_signal_id[forward_warp_idx], static_cast<uint64_t>(1)}
+                        );
+
+                        ++ tail[forward_warp_idx];
+                        ptx::st_release_cta(proxy_ring_layout.get_tail(forward_warp_idx), tail[forward_warp_idx]);
+                        ++ gin_put_ops;
+                    }
+
+                    if (gin_put_ops == 0)
+                        __nanosleep(1000);
+                }
+            }
+            __syncwarp();
+        } else {
+            if (lane_idx < kNumForwardWarps) {
+                const auto signal_id = static_cast<ncclGinSignal_t>(
+                    comm::unordered::get_qp_signal_id<kNumSMs, kNumQPs, kNumChannelsPerSM, true>(sm_idx, lane_idx));
+
+                ProxyPutDesc* const ring = proxy_ring_layout.get_ring(lane_idx);
+                unsigned tail = 0;
+
+                while (true) {
+                    const unsigned head = ptx::ld_acquire_cta(proxy_ring_layout.get_head(lane_idx));
+                    if (tail == head) {
+                        if (ptx::ld_acquire_cta(proxy_ring_layout.get_done(lane_idx)) != 0) {
+                            if (tail == ptx::ld_acquire_cta(proxy_ring_layout.get_head(lane_idx)))
+                                break;
+                        } else if (tail != 0 and (tail % static_cast<unsigned>(kNumForwardWarps)) == 0) {
+                            __nanosleep(1000);
+                        }
+                        continue;
+                    }
+
+                    const auto& desc = ring[tail % static_cast<unsigned>(kProxyRingDepth)];
+                    gin.put<ncclTeamTagRail>(
+                        desc.recv_ptr, desc.send_ptr,
+                        desc.num_bytes,
+                        desc.dst,
+                        0,
+                        ncclGin_SignalAdd{signal_id, static_cast<uint64_t>(1)}
+                    );
+
+                    ptx::st_release_cta(proxy_ring_layout.get_tail(lane_idx), tail + 1);
+                    ++ tail;
+                }
+            }
+        }
     }
 
     // No barrier at epilogue
