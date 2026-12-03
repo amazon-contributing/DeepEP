@@ -89,7 +89,7 @@ template <bool kUseExpandedLayout, bool kAllowMultipleReduction,
           int kDebugChecks,
           int kNumScaleupRanksPerLane = math::constexpr_ceil_div(kNumScaleupRanks, 32),
           int kNumScaleupUpdateInterval = 3,
-          int kBatchSize = EP_COMBINE_BATCH_SIZE,
+          int kBatchSize = comm::unordered::kNcclHasThreadPut ? EP_COMBINE_BATCH_SIZE : 12,
           int kProxyRingDepth = kProxyRingDepthDefault,
           int kNumChannelsPerSM = kNumForwardWarps,
           int kNumChannels = kNumChannelsPerSM * kNumSMs,
@@ -913,7 +913,11 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
                         d.recv_ptr, d.send_ptr,
                         d.num_bytes,
                         d.dst,
+#if defined(__CUDA_ARCH__) and (__CUDA_ARCH__ >= 1000)
+                        ring_doorbell or not comm::unordered::kNcclHasThreadPut ? 0 : ncclGinOptFlagsAggregateRequests,
+#else
                         ring_doorbell ? 0 : ncclGinOptFlagsAggregateRequests,
+#endif
                         ncclGin_SignalAdd{rail_signal_id, static_cast<uint64_t>(1)}
                     );
                     ++ tail[ring_idx];
@@ -932,7 +936,7 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
                 // peer its own QP, hence its own doorbell -- so a destination change must ring.
                 ProxyPutDesc pend{};
                 int pend_ring = -1;
-                #pragma unroll
+                #pragma unroll (comm::unordered::kNcclHasThreadPut ? kNumForwardWarps : 1)
                 for (int forward_warp_idx = 0; forward_warp_idx < kNumForwardWarps; ++ forward_warp_idx) {
                     // Fixed base: `issue_put` advances `tail[forward_warp_idx]` for the descriptor
                     // held back, which trails this scan by one.
