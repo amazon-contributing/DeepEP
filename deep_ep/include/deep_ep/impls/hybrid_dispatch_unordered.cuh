@@ -1187,20 +1187,48 @@ hybrid_unordered_dispatch_impl(
         __syncwarp();
     }
 
-    // Scale-up barrier to ensure data arrival
-    // As scale-out tokens have already been consumed by forwarders, no need to do scale-out barrier again
-    comm::unordered::gpu_barrier<true, kNumScaleoutRanks, kNumScaleupRanks,
-                                 kNumSMs, kNumThreads, kNumQPs, kNumTimeoutCycles, comm::kHybridDispatchTag1, true, true, false>(
-        gin, workspace_layout, scaleout_rank_idx, scaleup_rank_idx, sm_idx, thread_idx, /* do not scale-out */ false, true);
+    if constexpr (kNumScaleupRanks > 1) {
+        ptx::tma_store_commit();
+        ptx::tma_store_wait();
+        __syncthreads();
+        EP_STATIC_ASSERT(kNumScaleupRanks <= kNumThreads, "Insufficient threads");
+        if (thread_idx < kNumScaleupRanks) {
+            ptx::red_add_rel_sys(gin.get_sym_ptr<ncclTeamTagLsa>(
+                workspace_layout.get_dispatch_done_counter_ptr(scaleup_rank_idx), thread_idx), kNumChannelsPerSM);
+        }
+        if (thread_idx == 0) {
+            __threadfence();
+            const auto exit_counter_ptr = workspace_layout.get_dispatch_exit_counter_ptr();
+            if (atomicAdd(exit_counter_ptr, 1) == kNumSMs - 1) {
+                __threadfence();
+                if constexpr (not kReuseSlotIndices) {
+                    #pragma unroll
+                    for (int i = 0; i < kNumScaleupRanks; ++ i)
+                        workspace_layout.get_scaleup_atomic_sender_counter()[i] = 0;
+                }
+                *workspace_layout.get_dispatch_done_target_ptr() += kNumChannels;
+                *exit_counter_ptr = 0;
+                __threadfence();
+            }
+        }
+        __syncthreads();
+        cudaTriggerProgrammaticLaunchCompletion();
+    } else {
+        // Scale-up barrier to ensure data arrival
+        // As scale-out tokens have already been consumed by forwarders, no need to do scale-out barrier again
+        comm::unordered::gpu_barrier<true, kNumScaleoutRanks, kNumScaleupRanks,
+                                     kNumSMs, kNumThreads, kNumQPs, kNumTimeoutCycles, comm::kHybridDispatchTag1, true, true, false>(
+            gin, workspace_layout, scaleout_rank_idx, scaleup_rank_idx, sm_idx, thread_idx, /* do not scale-out */ false, true);
 
-    // Trigger the copy epilogue kernel
-    cudaTriggerProgrammaticLaunchCompletion();
+        // Trigger the copy epilogue kernel
+        cudaTriggerProgrammaticLaunchCompletion();
 
-    // Clean scale-up counters
-    // All scale-out counters should be cleaned before
-    EP_STATIC_ASSERT(kNumScaleupRanks <= kNumThreads, "Insufficient threads");
-    if (not kReuseSlotIndices and sm_idx == 0 and thread_idx < kNumScaleupRanks)
-        workspace_layout.get_scaleup_atomic_sender_counter()[thread_idx] = 0;
+        // Clean scale-up counters
+        // All scale-out counters should be cleaned before
+        EP_STATIC_ASSERT(kNumScaleupRanks <= kNumThreads, "Insufficient threads");
+        if (not kReuseSlotIndices and sm_idx == 0 and thread_idx < kNumScaleupRanks)
+            workspace_layout.get_scaleup_atomic_sender_counter()[thread_idx] = 0;
+    }
 }
 
 }  // namespace deep_ep::elastic
