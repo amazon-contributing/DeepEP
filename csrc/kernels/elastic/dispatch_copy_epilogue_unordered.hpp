@@ -22,8 +22,8 @@
 
 namespace deep_ep::elastic {
 
-// The copy epilogue of the unordered hybrid dispatch. It takes the arguments of `DispatchCopyEpilogueRuntime`
-// and the mask of `EP_DEBUG_CHECKS`
+// The copy epilogue of the unordered hybrid dispatch. It takes the arguments of `DispatchCopyEpilogueRuntime`,
+// the timeout of the per-peer wait and the mask of `EP_DEBUG_CHECKS`
 class UnorderedDispatchCopyEpilogueRuntime final : public jit::LaunchRuntime<UnorderedDispatchCopyEpilogueRuntime> {
 public:
     struct Args {
@@ -35,6 +35,7 @@ public:
         int num_hidden_bytes, num_sf_packs;
         int num_max_tokens_per_rank;
         int num_experts, num_topk, expert_alignment;
+        int64_t num_timeout_cycles;
         int debug_checks;
 
         // Parameters
@@ -60,7 +61,7 @@ public:
 using namespace deep_ep::elastic;
 
 static void __instantiate_kernel() {{
-    auto ptr = reinterpret_cast<void*>(&dispatch_copy_epilogue_impl<{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}>);
+    auto ptr = reinterpret_cast<void*>(&dispatch_copy_epilogue_impl<{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}>);
 }}
 )",
                            args.do_expand, args.cached_mode, args.do_zero_padding,
@@ -69,7 +70,7 @@ static void __instantiate_kernel() {{
                            args.num_hidden_bytes, args.num_sf_packs,
                            args.num_max_tokens_per_rank,
                            args.num_experts, args.num_topk, args.expert_alignment,
-                           args.debug_checks);
+                           args.num_timeout_cycles, args.debug_checks);
     }
 
     static void launch_impl(const jit::KernelHandle& kernel, const jit::LaunchConfigHandle& config, Args args) {
@@ -105,7 +106,7 @@ static void launch_unordered_dispatch_copy_epilogue(void* buffer, void* workspac
                                                     const int& num_channels,
                                                     const bool& do_expand, const bool& cached_mode,
                                                     const bool& do_zero_padding,
-                                                    const int& debug_checks,
+                                                    const int64_t& num_timeout_cycles, const int& debug_checks,
                                                     const at::cuda::CUDAStream& stream) {
     // Maximize shared memory utilization
     const auto token_layout = layout::TokenLayout(num_hidden_bytes, num_sf_packs * sizeof(sf_pack_t), num_topk, true);
@@ -120,7 +121,7 @@ static void launch_unordered_dispatch_copy_epilogue(void* buffer, void* workspac
         .num_hidden_bytes = num_hidden_bytes, .num_sf_packs = num_sf_packs,
         .num_max_tokens_per_rank = num_max_tokens_per_rank,
         .num_experts = num_experts, .num_topk = num_topk, .expert_alignment = expert_alignment,
-        .debug_checks = debug_checks,
+        .num_timeout_cycles = num_timeout_cycles, .debug_checks = debug_checks,
         .buffer = buffer, .workspace = workspace,
         .psum_num_recv_tokens_per_scaleup_rank = psum_num_recv_tokens_per_scaleup_rank,
         .psum_num_recv_tokens_per_expert = psum_num_recv_tokens_per_expert,

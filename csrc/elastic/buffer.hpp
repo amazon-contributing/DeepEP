@@ -1268,7 +1268,7 @@ public:
                 nccl_context->num_scaleout_ranks, nccl_context->num_scaleup_ranks,
                 jit::device_runtime->get_num_sms(), jit::device_runtime->get_num_smem_bytes(),
                 num_channels, do_expand, cached_mode, do_zero_padding,
-                get_debug_check_mask(), comm_stream);
+                num_gpu_timeout_cycles, get_debug_check_mask(), comm_stream);
         }
         if (not nccl_context->use_unordered_hybrid_kernel)
         launch_dispatch_copy_epilogue(buffer, workspace,
