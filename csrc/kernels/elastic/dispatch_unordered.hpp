@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 // MIT License
 //
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -30,5 +32,13 @@ struct UnorderedDispatchExtendedArgs {
     // Expanded dispatch, selects the `token_map_at_dispatch` slot numbering
     bool do_expand;
 };
+
+// Whether `num_buffers_per_channel` TMA token buffers per channel fit next to the notify area
+inline bool dispatch_tma_pool_fits(const int& num_buffers_per_channel, const int& num_channels_per_sm,
+                                   const int& num_token_bytes, const int& num_notify_smem_bytes,
+                                   const int& num_smem_bytes) {
+    return static_cast<int64_t>(num_buffers_per_channel) * num_channels_per_sm * num_token_bytes +
+               num_notify_smem_bytes <= num_smem_bytes;
+}
 
 }  // namespace deep_ep::elastic
