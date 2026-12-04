@@ -918,10 +918,10 @@ public:
                     : kNumDispatchBuffersPerChannel;
                 num_channels_per_sm = std::min<int>(
                     num_channels_per_sm / dispatch_buffers_per_channel, kNumMaxChannelsPerSM);
-                EP_HOST_ASSERT(static_cast<int64_t>(dispatch_buffers_per_channel) * num_channels_per_sm *
-                                       dispatch_token_layout.get_num_bytes<true>() +
-                                   get_num_notify_smem_bytes(nccl_context->num_ranks, num_experts) <=
-                               num_smem_bytes and
+                EP_HOST_ASSERT(dispatch_tma_pool_fits(dispatch_buffers_per_channel, num_channels_per_sm,
+                                                      dispatch_token_layout.get_num_bytes<true>(),
+                                                      get_num_notify_smem_bytes(nccl_context->num_ranks, num_experts),
+                                                      num_smem_bytes) and
                                "dispatch TMA pool exceeds the shared-memory budget");
                 if (not prefer_overlap_with_compute)
                     num_channels_per_sm = std::min<int>(num_channels_per_sm, 4);
@@ -1085,10 +1085,14 @@ public:
 
         UnorderedDispatchExtendedArgs unordered_args = {};
         if (nccl_context->use_unordered_hybrid_kernel) {
+            const auto dispatch_token_layout = get_dispatch_token_layout(hidden, x.element_size(), num_sf_packs, num_topk);
+            const bool forward_double_buffer_fits = dispatch_tma_pool_fits(
+                kNumDispatchBuffersPerChannel, num_channels_per_sm, dispatch_token_layout.get_num_bytes<true>(),
+                get_num_notify_smem_bytes(nccl_context->num_ranks, num_experts), num_smem_bytes);
             unordered_args = {
                 .token_map_at_dispatch = token_map_at_dispatch_ptr,
                 .gin_indexed_signals_cnt = nccl_context->gin_config_unordered.gin_indexed_signals_cnt,
-                .double_buffer_forward = not prefer_overlap_with_compute,
+                .double_buffer_forward = not prefer_overlap_with_compute or forward_double_buffer_fits,
                 .allow_multiple_reduction = allow_multiple_reduction, .do_expand = do_expand};
         }
 
