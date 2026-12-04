@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deep_ep/common/comm.cuh>
 #include <deep_ep/common/compiled_unordered.cuh>
 #include <deep_ep/common/diag_unordered.cuh>
 #include <deep_ep/common/layout.cuh>
@@ -10,6 +11,10 @@
 
 namespace deep_ep::elastic {
 
+__forceinline__ __device__ void fence_proxy_async_global() {
+    asm volatile("fence.proxy.async.global;" ::: "memory");
+}
+
 template <bool kDoExpand, bool kCachedMode, bool kDoZeroPadding,
           // NOTES: this channel concept only applies for scale-out ranks
           int kNumSMs, int kNumChannels, int kNumWarps,
@@ -17,6 +22,7 @@ template <bool kDoExpand, bool kCachedMode, bool kDoZeroPadding,
           int kNumHiddenBytes, int kNumSFPacks,
           int kNumMaxTokensPerRank,
           int kNumExperts, int kNumTopk, int kExpertAlignment,
+          int64_t kNumTimeoutCycles,
           int kDebugChecks,
           int kNumRanks = kNumScaleoutRanks * kNumScaleupRanks,
           int kNumThreads = kNumWarps * 32,
@@ -62,6 +68,27 @@ dispatch_copy_epilogue_impl(void* buffer, void* workspace,
     // NOTES: PDL is used, please do not use `__ldg`
     cudaGridDependencySynchronize();
 
+    // The unordered dispatch does not end in a scale-up barrier: each peer's forward warps add to a done counter here
+    // once their stores are complete, and the epilogue waits per peer before reading that peer's segment
+    constexpr bool kWaitDispatchDone = kNumScaleoutRanks > 1 and kNumScaleupRanks > 1;
+    const auto workspace_layout = layout::WorkspaceLayoutUnordered(workspace, kNumScaleoutRanks, kNumScaleupRanks, kNumExperts);
+    uint32_t done_target = 0;
+    if constexpr (kWaitDispatchDone)
+        done_target = *workspace_layout.get_dispatch_done_target_ptr();
+    const auto wait_peer_done = [&](const int& peer_idx) __attribute__((always_inline)) {
+        comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
+            const auto done = ptx::ld_acquire_sys<uint32_t>(workspace_layout.get_dispatch_done_counter_ptr(peer_idx));
+            if (static_cast<int>(done - done_target) >= 0)
+                return true;
+            if (is_last_check) {
+                printf("DeepEP dispatch copy epilogue (peer done) timeout, scale-out: %d, scale-up: %d, peer: %d, "
+                       "done: %u, target: %u\n", scaleout_rank_idx, scaleup_rank_idx, peer_idx, done, done_target);
+            }
+            return false;
+        });
+    };
+    int waited_rank_idx = -1;
+
     // For no CPU sync case, the number of received tokens should be read from the GPU tensor
     if (num_recv_tokens == kNumMaxTokensPerRank * kNumRanks)
         num_recv_tokens = psum_num_recv_tokens_per_scaleup_rank[kNumScaleupRanks - 1];
@@ -69,8 +96,21 @@ dispatch_copy_epilogue_impl(void* buffer, void* workspace,
     // Current rank indices should be maintained
     int current_rank_idx = -1, stored_psum_num_recv_tokens;
     int current_rank_start = 0, current_rank_end = 0;
+    int token_offset = 0;
+    if constexpr (kWaitDispatchDone)
+        token_offset = scaleup_rank_idx > 0 ? psum_num_recv_tokens_per_scaleup_rank[scaleup_rank_idx - 1] : 0;
     #pragma unroll
-    for (int i = global_warp_idx; i < num_recv_tokens; i += kNumWarps * kNumSMs) {
+    for (int j = global_warp_idx; j < num_recv_tokens; j += kNumWarps * kNumSMs) {
+        int i = j;
+        if constexpr (kWaitDispatchDone) {
+            i = j + token_offset;
+            if (i >= num_recv_tokens) {
+                i -= num_recv_tokens;
+                if (current_rank_start > i)
+                    current_rank_idx = -1, current_rank_start = 0, current_rank_end = 0;
+            }
+        }
+
         // Calculate token index in the buffer
         while (i >= current_rank_end) {
             current_rank_idx += 1;
@@ -80,6 +120,13 @@ dispatch_copy_epilogue_impl(void* buffer, void* workspace,
                 stored_psum_num_recv_tokens = psum_num_recv_tokens_per_scaleup_rank[current_rank_idx + lane_idx];
             current_rank_start = current_rank_end;
             current_rank_end = ptx::exchange(stored_psum_num_recv_tokens, stored_lane_idx);
+        }
+        if (kWaitDispatchDone and current_rank_idx != waited_rank_idx) {
+            if (lane_idx == 0)
+                wait_peer_done(current_rank_idx);
+            __syncwarp();
+            fence_proxy_async_global();
+            waited_rank_idx = current_rank_idx;
         }
         const auto buffer_token = scaleup_buffer.get_rank_buffer(current_rank_idx).get_token_buffer(i - current_rank_start);
 
@@ -234,7 +281,11 @@ dispatch_copy_epilogue_impl(void* buffer, void* workspace,
     // Or you can understand it as writing the tail at once
     if constexpr (kDoCreateLinkedList) {
         constexpr int kNumScaleupRanksPerLane = math::constexpr_ceil_div(kNumScaleupRanks, 32);
-        const auto workspace_layout = layout::WorkspaceLayout(workspace, kNumScaleoutRanks, kNumScaleupRanks, kNumExperts);
+        if (kWaitDispatchDone and global_warp_idx < kNumChannels) {
+            for (int j = lane_idx; j < kNumScaleupRanks; j += 32)
+                wait_peer_done(j);
+            __syncwarp();
+        }
         for (int i = global_warp_idx; i < kNumChannels; i += kNumSMs * kNumWarps) {
             #pragma unroll
             for (int j = 0; j < kNumScaleupRanksPerLane; ++ j) {
