@@ -33,8 +33,8 @@ namespace deep_ep::elastic::layout {
 // Maximum number of token parts per scale-out channel in the unordered dispatch
 static constexpr int kNumMaxParts = 64;
 
-// Scale-out token of the unordered hybrid kernels: the regular token layout followed by an
-// 8-byte in-band header, placed after the metadata at the next 8-byte boundary.
+// Scale-out token of the unordered hybrid kernels: the regular token layout without the linked-list
+// region, followed by an 8-byte in-band header at the next 8-byte boundary.
 struct TokenLayoutUnordered : TokenLayout {
     static constexpr int kHdrBytes = sizeof(int64_t);
 
@@ -42,7 +42,8 @@ struct TokenLayoutUnordered : TokenLayout {
     TokenLayoutUnordered(const int& num_hidden_bytes, const int& num_sf_bytes,
                          const int& num_topk, const bool& with_metadata, void* base = nullptr) :
         TokenLayout(num_hidden_bytes, num_sf_bytes, num_topk, with_metadata, base) {
-        num_metadata_bytes = math::align<int>(num_metadata_bytes, sizeof(int64_t)) + kHdrBytes;
+        const int num_content_bytes = num_topk * (sizeof(int) + sizeof(float)) + (with_metadata ? sizeof(int) : 0);
+        num_metadata_bytes = math::align<int>(num_content_bytes, sizeof(int64_t)) + kHdrBytes;
     }
 
     __forceinline__ __device__ __host__ int64_t* get_hdr_ptr() const {
