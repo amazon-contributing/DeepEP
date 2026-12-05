@@ -1267,7 +1267,7 @@ public:
                                       jit::device_runtime->get_num_smem_bytes(),
                                       num_channels,
                                       do_expand, cached_mode,
-                                      do_zero_padding,
+                                      do_zero_padding, nccl_context->use_unordered_hybrid_kernel,
                                       comm_stream);
 
         // Stream control

@@ -114,18 +114,32 @@ __forceinline__ __device__ __host__ int forward_fifo_num_local(const int& tail) 
     return (tail >> kForwardFifoLocalShift) & kForwardFifoLocalMask;
 }
 
-// `WorkspaceLayout` followed by the unordered dispatch's entry flag
+// `WorkspaceLayout` followed by the unordered dispatch's entry flag, its exit counter and done target, and one
+// done counter per scale-up peer
 struct WorkspaceLayoutUnordered : WorkspaceLayout {
     static constexpr int64_t kNumEntryFlagBytes = 16;
+    static constexpr int64_t kNumDoneCounterBytes = kNumMaxRanks * sizeof(int);
 
     using WorkspaceLayout::WorkspaceLayout;
 
     static int64_t get_num_bytes() {
-        return WorkspaceLayout::get_num_bytes() + kNumEntryFlagBytes;
+        return WorkspaceLayout::get_num_bytes() + kNumEntryFlagBytes + kNumDoneCounterBytes;
     }
 
     __forceinline__ __device__ __host__ int* get_dispatch_entry_flag_ptr() const {
         return get_agrs_session_signal_ptr(0) + kNumMaxRanks;
+    }
+
+    __forceinline__ __device__ __host__ int* get_dispatch_exit_counter_ptr() const {
+        return get_dispatch_entry_flag_ptr() + 1;
+    }
+
+    __forceinline__ __device__ __host__ int* get_dispatch_done_target_ptr() const {
+        return get_dispatch_entry_flag_ptr() + 2;
+    }
+
+    __forceinline__ __device__ __host__ int* get_dispatch_done_counter_ptr(const int& scaleup_rank_idx) const {
+        return math::advance_ptr<int>(get_dispatch_entry_flag_ptr(), kNumEntryFlagBytes) + scaleup_rank_idx;
     }
 };
 

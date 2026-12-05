@@ -11,6 +11,10 @@
 // THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
+#include <string>
+
+#include "../../utils/format.hpp"
+
 namespace deep_ep::elastic {
 
 // Dispatch arguments used only by the unordered hybrid kernel
@@ -30,5 +34,27 @@ struct UnorderedDispatchExtendedArgs {
     // Expanded dispatch, selects the `token_map_at_dispatch` slot numbering
     bool do_expand;
 };
+
+// The copy epilogue of the unordered dispatch: the same kernel arguments as the shared one, built from its own
+// header, which waits per scale-up peer on the done counters instead of the exit barrier
+template <typename args_t>
+static std::string generate_dispatch_copy_epilogue_unordered(const args_t& args) {
+    return fmt::format(R"(
+#include <deep_ep/impls/dispatch_copy_epilogue_unordered.cuh>
+
+using namespace deep_ep::elastic;
+
+static void __instantiate_kernel() {{
+    auto ptr = reinterpret_cast<void*>(&dispatch_copy_epilogue_impl<{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}>);
+}}
+)",
+                       args.do_expand, args.cached_mode, args.do_zero_padding,
+                       args.launch_args.grid_dim.first, args.num_channels, args.num_warps,
+                       args.num_scaleout_ranks, args.num_scaleup_ranks,
+                       args.num_hidden_bytes, args.num_sf_packs,
+                       args.num_max_tokens_per_rank,
+                       args.num_experts, args.num_topk, args.expert_alignment,
+                       args.debug_checks);
+}
 
 }  // namespace deep_ep::elastic

@@ -287,6 +287,7 @@ class DispatchCopyEpilogueRuntime final : public jit::LaunchRuntime<DispatchCopy
 public:
     struct Args {
         // Templated arguments
+        bool use_unordered;
         bool do_expand, cached_mode, do_zero_padding;
         int num_channels;
         int num_warps;
@@ -313,6 +314,8 @@ public:
     };
 
     static std::string generate_impl(const Args& args) {
+        if (args.use_unordered)
+            return generate_dispatch_copy_epilogue_unordered(args);
         return fmt::format(R"(
 #include <deep_ep/impls/dispatch_copy_epilogue.cuh>
 
@@ -363,7 +366,7 @@ static void launch_dispatch_copy_epilogue(void* buffer, void* workspace,
                                           const int& num_sms, const int& num_smem_bytes,
                                           const int& num_channels,
                                           const bool& do_expand, const bool& cached_mode,
-                                          const bool& do_zero_padding,
+                                          const bool& do_zero_padding, const bool& use_unordered,
                                           const at::cuda::CUDAStream& stream) {
     // Maximize shared memory utilization
     const auto token_layout = layout::TokenLayout(num_hidden_bytes, num_sf_packs * sizeof(sf_pack_t), num_topk, true);
@@ -372,6 +375,7 @@ static void launch_dispatch_copy_epilogue(void* buffer, void* workspace,
 
     // Generate, build and launch
     const DispatchCopyEpilogueRuntime::Args args = {
+        .use_unordered = use_unordered,
         .do_expand = do_expand, .cached_mode = cached_mode, .do_zero_padding = do_zero_padding,
         .num_channels = num_channels, .num_warps = num_warps,
         .num_scaleout_ranks = num_scaleout_ranks, .num_scaleup_ranks = num_scaleup_ranks,
