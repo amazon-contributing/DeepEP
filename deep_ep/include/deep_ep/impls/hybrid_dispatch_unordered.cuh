@@ -871,14 +871,14 @@ hybrid_unordered_dispatch_impl(
                 auto send_ch = scaleout_send_buffer.get_rank_buffer(stored_dst_scaleout_rank_idx)
                                    .get_channel_buffer<kNumSlotsPerChannel>(channel_idx);
                 ptx::tma_store_1d(send_ch.get_token_buffer(stored_dst_slot_idx).get_base_ptr(),
-                                  tma_buffer.get_base_ptr(), tma_buffer.get_num_bytes<false>());
+                                  tma_buffer.get_base_ptr(), scaleout_token_layout.get_num_bytes<false>());
             }
             __syncwarp();
 
             // Local rank can be bypassed
             if (stored_dst_slot_idx >= 0 and stored_dst_scaleout_rank_idx == scaleout_rank_idx) {
                 ptx::tma_store_1d(scaleout_recv_buffer.get_token_buffer(stored_dst_slot_idx).get_base_ptr(),
-                                  tma_buffer.get_base_ptr(), tma_buffer.get_num_bytes<false>());
+                                  tma_buffer.get_base_ptr(), scaleout_token_layout.get_num_bytes<false>());
             }
             ptx::tma_store_commit();
             ptx::tma_store_wait();
@@ -1079,8 +1079,8 @@ hybrid_unordered_dispatch_impl(
                 const auto tb = recv_buffer.get_token_buffer(slot);
                 if (ptx::elect_one_sync()) {
                     ptx::tma_load_1d(fwd_bufs[b].get_base_ptr(), tb.get_base_ptr(),
-                                     fwd_mbs[b], token_layout.get_num_bytes<false>());
-                    ptx::mbarrier_arrive_and_set_tx(fwd_mbs[b], token_layout.get_num_bytes<false>());
+                                     fwd_mbs[b], scaleout_token_layout.get_num_bytes<false>());
+                    ptx::mbarrier_arrive_and_set_tx(fwd_mbs[b], scaleout_token_layout.get_num_bytes<false>());
                 }
                 __syncwarp();
             };
