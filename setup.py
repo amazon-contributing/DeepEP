@@ -7,7 +7,7 @@ import importlib
 
 from pathlib import Path
 from setuptools.command.build_py import build_py
-from torch.utils.cpp_extension import BuildExtension, CUDAExtension
+from torch.utils.cpp_extension import BuildExtension, CUDAExtension, CUDA_HOME
 
 current_dir = os.path.dirname(os.path.realpath(__file__))
 persistent_env_names = ('EP_JIT_CACHE_DIR', 'EP_JIT_PRINT_COMPILER_COMMAND', 'EP_NUM_TOPK_IDX_BITS', 'EP_NCCL_ROOT_DIR')
@@ -99,8 +99,11 @@ if __name__ == '__main__':
     nvcc_flags = ['-O3', '-Xcompiler', '-O3', '--extended-lambda', '--diag-suppress=128,2417']
     sources = ['csrc/python_api.cpp', 'csrc/kernels/legacy/layout.cu', 'csrc/kernels/legacy/intranode.cu']
     include_dirs = [f'{current_dir}/deep_ep/include',
-                    f'{current_dir}/third-party/fmt/include',
-                    '/usr/local/cuda/include/cccl']
+                    f'{current_dir}/third-party/fmt/include']
+    if CUDA_HOME is not None:
+        cccl_dir = Path(CUDA_HOME) / 'include' / 'cccl'
+        if cccl_dir.is_dir():
+            include_dirs.append(str(cccl_dir))
     library_dirs = []
     nvcc_dlink = []
     extra_link_args = ['-lcuda']
