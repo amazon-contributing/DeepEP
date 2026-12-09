@@ -11,6 +11,24 @@
 
 #include "../../utils/lazy_driver.hpp"
 
+// Older manylinux headers omit these syscall definitions.
+#if defined(__x86_64__) || defined(__aarch64__)
+#ifndef SYS_pidfd_open
+#ifdef __NR_pidfd_open
+#define SYS_pidfd_open __NR_pidfd_open
+#else
+#define SYS_pidfd_open 434
+#endif
+#endif
+#ifndef SYS_pidfd_getfd
+#ifdef __NR_pidfd_getfd
+#define SYS_pidfd_getfd __NR_pidfd_getfd
+#else
+#define SYS_pidfd_getfd 438
+#endif
+#endif
+#endif
+
 namespace deep_ep::symmetric {
 
 static constexpr int64_t kNumAlignmentBytes = 2097152;
