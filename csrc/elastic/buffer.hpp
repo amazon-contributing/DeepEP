@@ -350,7 +350,8 @@ public:
         barrier(false, true);
 
         // The PP kernels send on the world team, which the hybrid GIN requirements do not provide
-        EP_HOST_ASSERT(not allow_hybrid_mode and "PP does not support `allow_hybrid_mode`");
+        EP_HOST_ASSERT(not (nccl_context->use_unordered_hybrid_kernel and allow_hybrid_mode) and
+                       "PP does not support `allow_hybrid_mode` with EP_HYBRID_KERNEL=unordered");
         nccl_context->create_dev_comm(nccl_context->gin_dev_comm, true);
 
         EP_HOST_ASSERT(num_max_tensor_bytes > 0 and num_max_inflight_tensors > 0);
