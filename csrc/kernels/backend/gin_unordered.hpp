@@ -68,9 +68,6 @@ static gin_alloc::GinResourceConfig configure_unordered_gin(const ncclComm_t& co
     reqs.ginStrongSignalsRequired = false;
 #endif
 
-    if (get_env<int>("EP_BUFFER_DEBUG"))
-        printf("GIN layout: gin_context_cnt=%d, gin_indexed_signals_cnt=%d\n",
-               gin_config.gin_context_cnt, gin_config.gin_indexed_signals_cnt);
     return gin_config;
 }
 

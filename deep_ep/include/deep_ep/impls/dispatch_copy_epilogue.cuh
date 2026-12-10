@@ -17,7 +17,7 @@ template <bool kDoExpand, bool kCachedMode, bool kDoZeroPadding,
           int kNumHiddenBytes, int kNumSFPacks,
           int kNumMaxTokensPerRank,
           int kNumExperts, int kNumTopk, int kExpertAlignment,
-          int kDebugChecks,
+          int kDebugChecks, bool kForwardFifoTails,
           int kNumRanks = kNumScaleoutRanks * kNumScaleupRanks,
           int kNumThreads = kNumWarps * 32,
           int kNumMaxTokensPerChannel = math::constexpr_ceil_div(kNumMaxTokensPerRank, kNumChannels),
@@ -240,7 +240,7 @@ dispatch_copy_epilogue_impl(void* buffer, void* workspace,
             for (int j = 0; j < kNumScaleupRanksPerLane; ++ j) {
                 if (const auto k = j * 32 + lane_idx; j < (kNumScaleupRanksPerLane - 1) or k < kNumScaleupRanks) {
                     const int tail = *workspace_layout.get_channel_scaleup_tail_ptr(i, k);
-                    if (not layout::is_forward_fifo_tails(tail)) {
+                    if (not kForwardFifoTails or not layout::is_forward_fifo_tails(tail)) {
                         channel_linked_list[tail] = -1;
                     } else {
                         constexpr int kForwardListTop = kNumScaleoutRanks * kNumMaxTokensPerChannel;

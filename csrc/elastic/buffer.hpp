@@ -350,7 +350,8 @@ public:
         barrier(false, true);
 
         // The PP kernels send on the world team, which the hybrid GIN requirements do not provide
-        EP_HOST_ASSERT(not allow_hybrid_mode and "PP does not support `allow_hybrid_mode`");
+        EP_HOST_ASSERT(not (nccl_context->use_unordered_hybrid_kernel and allow_hybrid_mode) and
+                       "PP does not support `allow_hybrid_mode` with EP_HYBRID_KERNEL=unordered");
         nccl_context->create_dev_comm(nccl_context->gin_dev_comm, true);
 
         EP_HOST_ASSERT(num_max_tensor_bytes > 0 and num_max_inflight_tensors > 0);
@@ -927,13 +928,9 @@ public:
                     num_channels_per_sm = std::min<int>(num_channels_per_sm, 4);
                 // `with_notify` is pinned so that a cached dispatch derives the same count as its handle
                 if (num_sms > 0 and nccl_context->gin_config_unordered.gin_indexed_signals_cnt > 0) {
-                    if (get_env<int>("EP_BUFFER_DEBUG"))
-                        printf("[DEBUG] DeepEP GIN requested channels per SM: %d\n", num_channels_per_sm);
                     num_channels_per_sm = elastic::gin_alloc::constexpr_channels_per_sm(
                         nccl_context->gin_config_unordered.gin_indexed_signals_cnt,
                         num_sms, num_qps, /*with_notify=*/true, num_channels_per_sm);
-                    if (get_env<int>("EP_BUFFER_DEBUG"))
-                        printf("[DEBUG] DeepEP GIN resolved channels per SM: %d\n", num_channels_per_sm);
                 }
                 // The combine proxy rings share the dynamic shared memory with its TMA buffers
                 while (num_channels_per_sm > 1 and
@@ -1265,6 +1262,7 @@ public:
                                       num_channels,
                                       do_expand, cached_mode,
                                       do_zero_padding,
+                                      nccl_context->use_unordered_hybrid_kernel,
                                       comm_stream);
 
         // Stream control
