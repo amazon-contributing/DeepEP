@@ -295,6 +295,7 @@ public:
         int num_max_tokens_per_rank;
         int num_experts, num_topk, expert_alignment;
         int debug_checks;
+        bool unordered;
 
         // Parameters
         void *buffer, *workspace;
@@ -314,7 +315,7 @@ public:
 
     static std::string generate_impl(const Args& args) {
         return fmt::format(R"(
-#include <deep_ep/impls/dispatch_copy_epilogue.cuh>
+#include <deep_ep/impls/{}>
 
 using namespace deep_ep::elastic;
 
@@ -322,6 +323,7 @@ static void __instantiate_kernel() {{
     auto ptr = reinterpret_cast<void*>(&dispatch_copy_epilogue_impl<{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}>);
 }}
 )",
+                           args.unordered ? "dispatch_copy_epilogue_unordered.cuh" : "dispatch_copy_epilogue.cuh",
                            args.do_expand, args.cached_mode, args.do_zero_padding,
                            args.launch_args.grid_dim.first, args.num_channels, args.num_warps,
                            args.num_scaleout_ranks, args.num_scaleup_ranks,
@@ -364,6 +366,7 @@ static void launch_dispatch_copy_epilogue(void* buffer, void* workspace,
                                           const int& num_channels,
                                           const bool& do_expand, const bool& cached_mode,
                                           const bool& do_zero_padding,
+                                          const bool& unordered,
                                           const at::cuda::CUDAStream& stream) {
     // Maximize shared memory utilization
     const auto token_layout = layout::TokenLayout(num_hidden_bytes, num_sf_packs * sizeof(sf_pack_t), num_topk, true);
@@ -379,6 +382,7 @@ static void launch_dispatch_copy_epilogue(void* buffer, void* workspace,
         .num_max_tokens_per_rank = num_max_tokens_per_rank,
         .num_experts = num_experts, .num_topk = num_topk, .expert_alignment = expert_alignment,
         .debug_checks = get_debug_check_mask(),
+        .unordered = unordered,
         .buffer = buffer, .workspace = workspace,
         .psum_num_recv_tokens_per_scaleup_rank = psum_num_recv_tokens_per_scaleup_rank,
         .psum_num_recv_tokens_per_expert = psum_num_recv_tokens_per_expert,
