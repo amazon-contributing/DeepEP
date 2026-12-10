@@ -1,8 +1,21 @@
 #pragma once
 
+// MIT License
+//
+// Copyright (c) 2025 DeepSeek
+// Changes and additions copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 #include <memory>
 #include <vector>
 #include <optional>
+
+#include <deep_ep/common/gin_resource_alloc_unordered.cuh>
 
 #include <nccl.h>
 #include <nccl_device.h>
@@ -67,12 +80,19 @@ public:
     // NCCL handles
     ncclComm_t comm;
     jit::NoRefPtr dev_comm;
+    // GIN device communicator for PP and Engram: `dev_comm` itself when that carries GIN
+    jit::NoRefPtr gin_dev_comm;
     ncclWindow_t window;
     void* mapped_window_ptr;
     std::vector<void*> nvl_window_ptrs;
 
     // Configs
+    bool allow_hybrid_mode;
+    // RDMA service level, passed to NCCL as the GIN traffic class
+    int sl_idx;
     int num_allocated_qps;
+    bool use_unordered_hybrid_kernel;
+    elastic::gin_alloc::GinResourceConfig gin_config_unordered = {};
 
     // Buffer size
     int64_t num_gpu_bytes;
@@ -88,6 +108,9 @@ public:
     // ~NCCLSymmetricMemoryContext();
 
     void* get_sym_ptr(void* ptr, const int& dst_rank_idx) const;
+
+    // Collective, as `ncclDevCommCreate` is; does nothing if `out` already exists
+    void create_dev_comm(jit::NoRefPtr& out, const bool& with_gin);
 
     void finalize();
 };
