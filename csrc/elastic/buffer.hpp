@@ -117,7 +117,9 @@ public:
 
         // Workspace is aligned to 2 MB so that it sits cleanly at the front of the GPU segment
         const auto num_workspace_bytes = math::align<int64_t>(
-            layout::WorkspaceLayout::get_num_bytes(), symmetric::kNumAlignmentBytes);
+            elastic::use_unordered_hybrid_kernel() ? layout::WorkspaceLayoutUnordered::get_num_bytes()
+                                                   : layout::WorkspaceLayout::get_num_bytes(),
+            symmetric::kNumAlignmentBytes);
 
         // Create NCCL symmetric memory context
         // Symmetric memory layout: [[[Workspace] GPU buffer] CPU buffer]
@@ -141,6 +143,11 @@ public:
         workspace = this->nccl_context->mapped_window_ptr;
         workspace_layout_wo_expert = std::make_shared<layout::WorkspaceLayout>(
             workspace, nccl_context->num_scaleout_ranks, nccl_context->num_scaleup_ranks, 0);
+        if (elastic::use_unordered_hybrid_kernel())
+            EP_HOST_ASSERT(layout::WorkspaceLayoutUnordered(workspace, nccl_context->num_scaleout_ranks, nccl_context->num_scaleup_ranks, 0)
+                                   .get_dispatch_entry_flag_ptr() ==
+                               math::advance_ptr<int>(workspace, layout::WorkspaceLayout::get_num_bytes()) and
+                           "the unordered dispatch entry flag must follow the workspace layout");
         buffer = static_cast<uint8_t*>(workspace) + num_workspace_bytes;
         CUDA_RUNTIME_CHECK(cudaMemset(workspace, 0, num_workspace_bytes));
 
