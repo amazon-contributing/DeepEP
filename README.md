@@ -406,7 +406,7 @@ sudo mlxconfig -y -d mlx5_$i set PCI_ATOMIC_MODE=4
 
 ## Hybrid kernel variants (ordered and unordered)
 
-`EP_HYBRID_KERNEL` selects the hybrid (scale-out) dispatch and combine kernels and the preparation around them. Direct mode is not affected by this setting.
+`EP_HYBRID_KERNEL` selects the hybrid (scale-out) dispatch and combine kernels and the preparation around them. Direct mode runs the same kernels with either setting. The setting also decides when a buffer inside a single NVLink domain requests GIN: with `ordered` whenever it has more than one rank, and with `unordered` only when PP or Engram is used.
 
 - `EP_HYBRID_KERNEL=ordered`. Assumes the network delivers data in order, and is built around NCCL GIN strong signals.
 - `EP_HYBRID_KERNEL=unordered` (default). Makes no assumption about delivery order, and is built around NCCL GIN weak signals. Requires NCCL 2.31.2 or later.

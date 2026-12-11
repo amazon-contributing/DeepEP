@@ -376,7 +376,8 @@ class ElasticBuffer:
                                         num_cpu_timeout_secs, num_gpu_timeout_secs,
                                         self.explicitly_destroy)
 
-        self.num_allocated_qps = self.runtime.get_num_allocated_qps()
+        self.num_allocated_qps = self.runtime.get_num_allocated_qps() \
+            if self.allow_hybrid_mode and hybrid_kernel == 'unordered' else num_allocated_qps
         assert self.num_allocated_qps >= 1, \
             f'runtime returned num_allocated_qps={self.num_allocated_qps}: the QP count was never resolved'
 
