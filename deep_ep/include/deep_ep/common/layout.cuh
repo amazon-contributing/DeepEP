@@ -22,6 +22,7 @@ struct WorkspaceLayout {
     static constexpr int kNumMaxInflightAGRS = 32;
 
     static constexpr int64_t kNumBarrierSignalBytes = 16;
+    static constexpr int64_t kNumDispatchDoneHeaderBytes = 16;
 
     __forceinline__ __device__ __host__
     WorkspaceLayout(void* workspace,
@@ -75,6 +76,9 @@ struct WorkspaceLayout {
 
         // AGRS signals
         num_bytes += (kNumMaxInflightAGRS + 1) * kNumMaxRanks * sizeof(int);
+
+        // Unordered dispatch: the exit counter and the done target, then one done counter per scale-up peer
+        num_bytes += kNumDispatchDoneHeaderBytes + kNumMaxRanks * sizeof(int);
 
         return num_bytes;
     }
@@ -173,6 +177,19 @@ struct WorkspaceLayout {
         const auto base_ptr = math::advance_ptr<int>(
             get_agrs_recv_signal_ptr(0, 0), kNumMaxInflightAGRS * kNumMaxRanks * sizeof(int));
         return base_ptr + rank_idx;
+    }
+
+    // The fields below are used only by the unordered dispatch and its copy epilogue
+    __forceinline__ __device__ __host__ int* get_dispatch_exit_counter_ptr() const {
+        return get_agrs_session_signal_ptr(0) + kNumMaxRanks;
+    }
+
+    __forceinline__ __device__ __host__ int* get_dispatch_done_target_ptr() const {
+        return get_dispatch_exit_counter_ptr() + 1;
+    }
+
+    __forceinline__ __device__ __host__ int* get_dispatch_done_counter_ptr(const int& scaleup_rank_idx) const {
+        return math::advance_ptr<int>(get_dispatch_exit_counter_ptr(), kNumDispatchDoneHeaderBytes) + scaleup_rank_idx;
     }
 };
 
