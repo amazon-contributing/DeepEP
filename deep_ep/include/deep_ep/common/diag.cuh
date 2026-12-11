@@ -46,30 +46,32 @@ constexpr int get_payload_elem_bytes(const int& payload_type) {
 static constexpr unsigned int kNumMaxReportsPerWindow = 32;
 static constexpr int kReportWindowShift = 30;
 
-static __device__ unsigned long long report_window = 0;
-static __device__ unsigned int num_window_reports = 0;
+// Templates, so a kernel that never reports emits neither variable
+template <int = 0> __device__ unsigned long long report_window = 0;
+template <int = 0> __device__ unsigned int num_window_reports = 0;
 
 // Returns true when the caller can print one report. The first report of a new window
 // prints the number of reports that the earlier window did not print. Exactly one thread
 // wins the `atomicMax`, so the switch has no retry loop. Reports from other threads that
 // land before its `atomicExch` count in the earlier window, so a window that starts during
 // a burst of reports can print up to twice `kNumMaxReportsPerWindow` lines
+template <int = 0>
 __device__ __forceinline__ bool should_report() {
     // `%globaltimer` is the same on all SMs, `clock64()` is not
     const auto window = cuda::ptx::get_sreg_globaltimer() >> kReportWindowShift;
-    const auto current_window = cuda::atomic_ref<unsigned long long, cuda::thread_scope_device>(report_window)
+    const auto current_window = cuda::atomic_ref<unsigned long long, cuda::thread_scope_device>(report_window<>)
         .load(cuda::memory_order_relaxed);
-    if (current_window < window and atomicMax(&report_window, window) < window) {
-        const auto num_reports = atomicExch(&num_window_reports, 0u);
+    if (current_window < window and atomicMax(&report_window<>, window) < window) {
+        const auto num_reports = atomicExch(&num_window_reports<>, 0u);
         if (num_reports > kNumMaxReportsPerWindow)
             printf("DeepEP debug check: %u more reports were not printed\n", num_reports - kNumMaxReportsPerWindow);
     }
-    return atomicAdd(&num_window_reports, 1u) < kNumMaxReportsPerWindow;
+    return atomicAdd(&num_window_reports<>, 1u) < kNumMaxReportsPerWindow;
 }
 
 // Use only in an `if constexpr` block on a check bit
 #define EP_DIAG_REPORT(...) \
-    do { if (::deep_ep::elastic::diag::should_report()) printf(__VA_ARGS__); } while (0)
+    do { if (::deep_ep::elastic::diag::should_report<>()) printf(__VA_ARGS__); } while (0)
 
 // Result of the scan of one token. The values are the same in all lanes
 struct NonFiniteScan {
