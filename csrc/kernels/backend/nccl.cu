@@ -98,7 +98,8 @@ NCCLSymmetricMemoryContext::NCCLSymmetricMemoryContext(const int64_t& nccl_comm,
     // that test in both modes: hybrid sets `num_scaleup_ranks = num_nvl_ranks`, and
     // direct has `num_ranks = num_nvl_ranks * num_rail_ranks`. PP and Engram issue GIN
     // even inside one NVLink domain, so there they create `gin_dev_comm` on first use.
-    const bool ep_needs_gin = ncclTeamRail(comm).nRanks > 1;
+    // With `EP_HYBRID_KERNEL=ordered` the buffer requests GIN as upstream does, whenever it has a peer.
+    const bool ep_needs_gin = elastic::use_unordered_hybrid_kernel() ? ncclTeamRail(comm).nRanks > 1 : num_ranks > 1;
     create_dev_comm(dev_comm, ep_needs_gin);
     if (ep_needs_gin)
         gin_dev_comm = dev_comm;
@@ -178,7 +179,7 @@ void NCCLSymmetricMemoryContext::create_dev_comm(jit::NoRefPtr& out, const bool&
     }
 
     // With no GIN contexts provisioned the value is unused, but it still has to be in range
-    if (this->num_allocated_qps == 0)
+    if (use_unordered_hybrid_kernel and this->num_allocated_qps == 0)
         this->num_allocated_qps = elastic::gin_alloc::kDefaultGinContextCnt;
 
 #if NCCL_VERSION_CODE >= NCCL_VERSION(2, 31, 0)
