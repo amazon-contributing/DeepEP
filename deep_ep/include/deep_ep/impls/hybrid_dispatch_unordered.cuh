@@ -303,12 +303,11 @@ hybrid_unordered_dispatch_impl(
 
     // Before the entry barrier this kernel writes `buffer` only in the header zeroing below, which stays inside the
     // scale-out receive region. The previous kernel's puts may still be in flight there (its NIC reading the source),
-    // so a flush is needed only if a previous put source can overlap that region:
-    // - an unordered combine puts from its scale-out send buffer, which lies above its scale-up buffer. That buffer
-    //   holds min(scale-up ranks, top-k) copies of every token in BF16 (at least 2x the FP8 bytes when scale factors
-    //   are present), so it is a lower bound on the combine's put source. Below it: no overlap with any combine.
-    // - the previous unordered dispatch records its put source range in the workspace (written after its entry
-    //   barrier, below); a dispatch with more channels or slots has a larger send region that can reach into ours.
+    // so a flush is needed only if the previous kernel's put source overlaps that region. The unordered dispatch and
+    // combine both put from their scale-out send buffer, and record its range in the workspace after their entry
+    // barrier (below, and in the combine). The range is the one the previous kernel actually used: its layout follows
+    // its own knobs (max tokens, channels, slots), which can differ from this call's, so a bound computed from this
+    // call's knobs is not enough.
     // Puts from kernels before the previous one are done: their peers passed the previous kernel's entry barrier,
     // so they consumed that data, and EFA write-once placement keeps a retransmit from landing again.
     // Everything after the entry barrier is covered by the same argument. Otherwise flush all the contexts, as the
@@ -316,16 +315,9 @@ hybrid_unordered_dispatch_impl(
     // scale-up leg, and a flush on it delays that leg.
     const int64_t recv_lo = math::ptr_diff(scaleout_recv_buffer.base, buffer);
     const int64_t recv_hi = recv_lo + scaleout_recv_buffer.get_num_bytes();
-    constexpr int64_t kNumCombineHiddenBytesLowerBound =
-        kNumSFPacks > 0 ? 2ll * kNumHiddenBytes : static_cast<int64_t>(kNumHiddenBytes);
-    constexpr int64_t kNumCombineScaleupTokens =
-        static_cast<int64_t>(kNumScaleupRanks < kNumTopk ? kNumScaleupRanks : kNumTopk) * kNumScaleoutRanks * kNumMaxTokensPerRank;
-    const int64_t combine_put_src_lo = kNumCombineScaleupTokens *
-        (math::align<int64_t>(kNumCombineHiddenBytesLowerBound, ptx::kNumTMAAlignBytes) +
-         math::align<int64_t>(kNumTopk * (sizeof(int) + sizeof(float)), ptx::kNumTMAAlignBytes));
-    const auto put_src_range = workspace_layout.get_dispatch_put_src_range_ptr();
+    const auto put_src_range = workspace_layout.get_put_src_range_ptr();
     const auto prev_lo = ptx::ld_volatile<int64_t>(put_src_range), prev_hi = ptx::ld_volatile<int64_t>(put_src_range + 1);
-    const bool do_entry_flush = recv_hi > combine_put_src_lo or (prev_lo < recv_hi and recv_lo < prev_hi);
+    const bool do_entry_flush = prev_lo < recv_hi and recv_lo < prev_hi;
     if (do_entry_flush) {
         if (sm_idx > 0)
             comm::unordered::flush_gin_contexts<(kNumSMs - 1) * (kNumThreads / 32), kNumTimeoutCycles>(

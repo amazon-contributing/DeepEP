@@ -76,7 +76,7 @@ struct WorkspaceLayout {
         // AGRS signals
         num_bytes += (kNumMaxInflightAGRS + 1) * kNumMaxRanks * sizeof(int);
 
-        // Byte range [lo, hi) of `buffer` that the last unordered dispatch used as its GIN put source
+        // Byte range [lo, hi) of `buffer` that the last unordered dispatch or combine used as its GIN put source
         num_bytes += 2 * sizeof(int64_t);
 
         return num_bytes;
@@ -178,8 +178,9 @@ struct WorkspaceLayout {
         return base_ptr + rank_idx;
     }
 
-    // Offsets [lo, hi) into `buffer` of the region the last unordered dispatch put from (its scale-out send buffer)
-    __forceinline__ __device__ __host__ int64_t* get_dispatch_put_src_range_ptr() const {
+    // Offsets [lo, hi) into `buffer` of the region the last unordered dispatch or combine put from (its scale-out
+    // send buffer)
+    __forceinline__ __device__ __host__ int64_t* get_put_src_range_ptr() const {
         return math::advance_ptr<int64_t>(get_agrs_session_signal_ptr(0), kNumMaxRanks * sizeof(int));
     }
 };
