@@ -187,6 +187,9 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
         comm::unordered::get_qp_mode<kNumSMs, kNumQPs, kNumChannelsPerSM, true>(sm_idx, gin_channel_in_sm);
     const auto gin = handle::NCCLGin(nccl_dev_comm, nccl_window, qp_idx, sharing_mode);
 
+    if constexpr (kDebugChecks & kDebugCheckSyncDelay)
+        diag::sync_delay<diag::kSyncDelayCombineEntry>(scaleout_rank_idx * kNumScaleupRanks + scaleup_rank_idx);
+
     // Flush the previous kernel's puts before this kernel writes `buffer`. Flush all the contexts, as
     // the previous kernel can use a different QP count. SM 0 does not flush, as in the hybrid barrier:
     // it runs the scale-up leg, and a flush on it delays that leg. The grid sync at the start of the
@@ -204,6 +207,9 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
     comm::unordered::gpu_barrier<true, kNumScaleoutRanks, kNumScaleupRanks,
                                  kNumSMs, kNumThreads, kNumQPs, kNumTimeoutCycles, comm::kHybridCombineTag0, false, true, true>(
         gin, workspace_layout, scaleout_rank_idx, scaleup_rank_idx, sm_idx, thread_idx);
+
+    if constexpr (kDebugChecks & kDebugCheckSyncDelay)
+        diag::sync_delay<diag::kSyncDelayCombineBody>(scaleout_rank_idx * kNumScaleupRanks + scaleup_rank_idx);
 
     // Adjust register count at certain cases
     // TODO: support more cases, or try to make channel count more aligned

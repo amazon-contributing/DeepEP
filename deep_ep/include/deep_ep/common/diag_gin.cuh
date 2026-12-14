@@ -10,8 +10,9 @@
 //
 // THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-// The `token_sync` check of `EP_DEBUG_CHECKS`. The bit is in `compiled.cuh`, see `diag.cuh`
+// The `token_sync` and `sync_delay` checks of `EP_DEBUG_CHECKS`. The bits are in `compiled.cuh`, see `diag.cuh`
 
+#include <cuda/ptx>
 #include <nccl_device.h>
 
 #include <deep_ep/common/comm_unordered.cuh>
@@ -64,6 +65,49 @@ __device__ __forceinline__ void check_gin_signals(const ncclDevComm_t& nccl_dev_
     }
     if (found_bad_signal)
         trap_after_report();
+}
+
+enum SyncDelaySite {
+    kSyncDelayDispatchEntry,
+    kSyncDelayDispatchBody,
+    kSyncDelayDispatchExit,
+    kSyncDelayCombineEntry,
+    kSyncDelayCombineBody
+};
+
+constexpr const char* get_sync_delay_site_name(const SyncDelaySite& site) {
+    constexpr const char* kNames[] = {"dispatch entry", "dispatch body", "dispatch exit", "combine entry", "combine body"};
+    return kNames[site];
+}
+
+static constexpr int kSyncDelaySeedShift = 20;
+static constexpr uint64_t kNumMaxSyncDelayNs = 1ull << kSyncDelaySeedShift;
+static constexpr uint64_t kSyncDelayOneIn = 8;
+
+template <SyncDelaySite kSite>
+static __device__ unsigned int sync_delay_engaged = 0;
+
+// A pseudo-random number from the three values. With a linear formula the same ranks would always be late together
+__device__ __forceinline__ uint64_t hash_u64(const uint64_t& a, const uint64_t& b, const uint64_t& c) {
+    auto bits = a * 0x9e3779b97f4a7c15ull + b * 0xbf58476d1ce4e5b9ull + c;
+    bits = (bits ^ (bits >> 33)) * 0xff51afd7ed558ccdull;
+    bits = (bits ^ (bits >> 33)) * 0xc4ceb9fe1a85ec53ull;
+    return bits ^ (bits >> 33);
+}
+
+template <SyncDelaySite kSite>
+__device__ __forceinline__ void sync_delay(const int& rank_idx) {
+    constexpr auto kName = get_sync_delay_site_name(kSite);
+    // Keep the flag read before the timer read. A timer read directly after a barrier returned values from before the barrier released
+    const auto engaged = ptx::ld_volatile<unsigned int>(&sync_delay_engaged<kSite>);
+    const auto start = cuda::ptx::get_sreg_globaltimer();
+    const auto window = start >> kSyncDelaySeedShift;
+    const auto draw = hash_u64(window, rank_idx, kSite);
+    const auto num_ns = draw % kSyncDelayOneIn == 0 ? (draw / kSyncDelayOneIn) % kNumMaxSyncDelayNs : 0;
+    if (num_ns > 0 and engaged == 0 and atomicExch(&sync_delay_engaged<kSite>, 1u) == 0)
+        printf("DeepEP sync delay engaged: %s, first delay: %llu ns\n", kName, static_cast<unsigned long long>(num_ns));
+    while (cuda::ptx::get_sreg_globaltimer() - start < num_ns)
+        ;
 }
 
 }  // namespace deep_ep::elastic::diag

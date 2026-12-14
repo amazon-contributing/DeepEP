@@ -301,6 +301,9 @@ hybrid_unordered_dispatch_impl(
     auto scaleout_recv_buffer = layout::BufferLayoutUnordered<false>(
         scaleout_token_layout, kNumScaleoutRanks, kNumChannels * kNumSlotsPerChannel, scaleout_send_buffer.get_buffer_end_ptr());
 
+    if constexpr (kDebugChecks & kDebugCheckSyncDelay)
+        diag::sync_delay<diag::kSyncDelayDispatchEntry>(rank_idx);
+
     // Flush the previous kernel's puts before this kernel writes `buffer`. Flush all the contexts, as
     // the previous kernel can use a different QP count. SM 0 does not flush, as in the hybrid barrier:
     // it runs the scale-up leg, and a flush on it delays that leg.
@@ -336,6 +339,9 @@ hybrid_unordered_dispatch_impl(
     comm::unordered::gpu_barrier<true, kNumScaleoutRanks, kNumScaleupRanks,
                                  kNumSMs, kNumThreads, kNumQPs, kNumTimeoutCycles, comm::kHybridDispatchTag0, false, true, true>(
         gin, workspace_layout, scaleout_rank_idx, scaleup_rank_idx, sm_idx, thread_idx);
+
+    if constexpr (kDebugChecks & kDebugCheckSyncDelay)
+        diag::sync_delay<diag::kSyncDelayDispatchBody>(rank_idx);
 
     // Init TMA for scale-out and forward warps
     ptx::arrival_phase phase = 0;
@@ -1186,6 +1192,9 @@ hybrid_unordered_dispatch_impl(
             *workspace_layout.get_scaleout_channel_signaled_tail_ptr(channel_idx, lane_idx) = 0;
         __syncwarp();
     }
+
+    if constexpr (kDebugChecks & kDebugCheckSyncDelay)
+        diag::sync_delay<diag::kSyncDelayDispatchExit>(rank_idx);
 
     // Scale-up barrier to ensure data arrival
     // As scale-out tokens have already been consumed by forwarders, no need to do scale-out barrier again
