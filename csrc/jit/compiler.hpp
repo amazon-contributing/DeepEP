@@ -11,6 +11,7 @@
 
 #include <deep_ep/common/exception.cuh>
 
+#include "../kernels/elastic/kernel_select.hpp"
 #include "../utils/format.hpp"
 #include "../utils/hash.hpp"
 #include "../utils/lazy_init.hpp"
@@ -65,7 +66,7 @@ public:
             flags += " -Xcompiler -rdynamic -lineinfo";
         if (get_env("EP_GIN_GDAKI_DEBUG", 0))
             flags += " -DNCCL_DEVICE_GIN_GDAKI_ENABLE_DEBUG=1";
-        if (const auto debug_checks = get_debug_checks(); debug_checks != 0)
+        if (const auto debug_checks = get_debug_checks(); debug_checks != 0 and elastic::use_unordered_hybrid_kernel())
             flags += fmt::format(" -DEP_DEBUG_CHECKS={}", debug_checks);
         flags += fmt::format(" -I {}/include", nccl_root.c_str());
 
@@ -73,9 +74,11 @@ public:
         // `nccl_root` to it). Device code gates paths that need a newer NCCL on this value, e.g. the
         // thread-exclusive GIN handle of the combine proxy (`comm::unordered::kNcclHasThreadPut`). Part of
         // the flags, so the JIT cache keeps one cubin per NCCL version.
-        int nccl_runtime_version = 0;
-        NCCL_CHECK(ncclGetVersion(&nccl_runtime_version));
-        flags += fmt::format(" -DEP_NCCL_RUNTIME_VERSION={}", nccl_runtime_version);
+        if (elastic::use_unordered_hybrid_kernel()) {
+            int nccl_runtime_version = 0;
+            NCCL_CHECK(ncclGetVersion(&nccl_runtime_version));
+            flags += fmt::format(" -DEP_NCCL_RUNTIME_VERSION={}", nccl_runtime_version);
+        }
 
         // Some special flags for EP
         // TODO: make it more general, e.g. `EP_JIT_EXTRA_FLAGS`
@@ -85,11 +88,13 @@ public:
         // Different configurations have different compute power, so combine's
         // batching is adjusted accordingly: sweeps found 12 on SM90 (flat from 6 up),
         // 6 on SM100 (the only interior optimum) and 12 on SM103.
-        const auto [arch_major, arch_minor] = device_runtime->get_arch_pair();
-        int combine_batch_size = 12;
-        if (arch_major == 10 and arch_minor == 0)
-            combine_batch_size = 6;
-        flags += fmt::format(" -DEP_COMBINE_BATCH_SIZE={}", combine_batch_size);
+        if (elastic::use_unordered_hybrid_kernel()) {
+            const auto [arch_major, arch_minor] = device_runtime->get_arch_pair();
+            int combine_batch_size = 12;
+            if (arch_major == 10 and arch_minor == 0)
+                combine_batch_size = 6;
+            flags += fmt::format(" -DEP_COMBINE_BATCH_SIZE={}", combine_batch_size);
+        }
     }
 
     virtual ~Compiler() = default;
