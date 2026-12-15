@@ -320,7 +320,7 @@ public:
 using namespace deep_ep::elastic;
 
 static void __instantiate_kernel() {{
-    auto ptr = reinterpret_cast<void*>(&dispatch_copy_epilogue_impl<{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}>);
+    auto ptr = reinterpret_cast<void*>(&dispatch_copy_epilogue_impl<{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}{}>);
 }}
 )",
                            args.unordered ? "dispatch_copy_epilogue_unordered.cuh" : "dispatch_copy_epilogue.cuh",
@@ -330,7 +330,7 @@ static void __instantiate_kernel() {{
                            args.num_hidden_bytes, args.num_sf_packs,
                            args.num_max_tokens_per_rank,
                            args.num_experts, args.num_topk, args.expert_alignment,
-                           args.debug_checks);
+                           args.unordered ? fmt::format(", {}", args.debug_checks) : "");
     }
 
     static void launch_impl(const jit::KernelHandle& kernel, const jit::LaunchConfigHandle& config, Args args) {
