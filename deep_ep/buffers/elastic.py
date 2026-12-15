@@ -389,6 +389,18 @@ class ElasticBuffer:
         # Physical rank indices
         self.num_rdma_ranks, self.num_nvlink_ranks = self.get_physical_domain_size()
 
+        self.unordered_hybrid_kernel = self.allow_hybrid_mode and hybrid_kernel == 'unordered'
+        if self.unordered_hybrid_kernel:
+            num_gin_qp_budget, num_max_gin_contexts = 256, 41
+            num_qps_per_gin_context = self.num_scaleout_ranks + 1
+            self._num_max_qps = min(num_gin_qp_budget // num_qps_per_gin_context, num_max_gin_contexts)
+            nccl_comm = self.nccl_comm_handle.get()
+            self._create_runtime = (lambda num_qps: _C.ElasticBuffer(
+                group.rank(), group.size(), nccl_comm, cpu_comm, num_bytes, num_cpu_bytes,
+                allow_hybrid_mode, allow_multiple_reduction, prefer_overlap_with_compute, sl_idx, num_qps,
+                num_cpu_timeout_secs, num_gpu_timeout_secs, explicitly_destroy)) \
+                if num_allocated_qps == 0 and num_cpu_bytes == 0 and self.num_scaleout_ranks > 1 else None
+
         # Call a barrier to ensure initialization visibility for all peers
         torch.cuda.synchronize()
         group.barrier()
@@ -879,6 +891,10 @@ class ElasticBuffer:
         if self.allow_hybrid_mode:
             num_qps = num_sms * 16 + 1
 
+        if self.unordered_hybrid_kernel and self._create_runtime is not None and \
+                self.num_allocated_qps < num_sms + 1 <= self._num_max_qps:
+            return num_sms + 1
+
         return min(num_qps, self.num_allocated_qps)
 
     def dispatch(self,
@@ -955,6 +971,19 @@ class ElasticBuffer:
         # Automatic decide SM and QP count
         num_topk = (handle.topk_idx if topk_idx is None else topk_idx).shape[1]
         num_sms = self.get_theoretical_num_sms(num_experts, num_topk) if num_sms == 0 else num_sms
+        if self.unordered_hybrid_kernel and self._create_runtime is not None:
+            num_wanted_qps = self.get_theoretical_num_qps(num_sms) if num_qps == 0 else num_qps
+            create_runtime, self._create_runtime = self._create_runtime, None
+            if self.num_allocated_qps < num_wanted_qps <= self._num_max_qps and \
+                    not torch.cuda.is_current_stream_capturing():
+                if self.explicitly_destroy:
+                    self.runtime.destroy()
+                self.runtime = None
+                self.runtime = create_runtime(num_wanted_qps)
+                self.num_allocated_qps = self.runtime.get_num_allocated_qps()
+                torch.cuda.synchronize()
+                self.group.barrier()
+                torch.cuda.synchronize()
         num_qps = self.get_theoretical_num_qps(num_sms) if num_qps == 0 else num_qps
         assert num_qps <= self.num_allocated_qps, f'Allocated QPs are not enough'
 
