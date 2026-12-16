@@ -87,10 +87,10 @@ public:
     std::vector<void*> nvl_window_ptrs;
 
     // Configs
+    int num_allocated_qps;
     bool allow_hybrid_mode;
     // RDMA service level, passed to NCCL as the GIN traffic class
     int sl_idx;
-    int num_allocated_qps;
     bool use_unordered_hybrid_kernel;
     elastic::gin_alloc::GinResourceConfig gin_config_unordered = {};
 
@@ -109,8 +109,8 @@ public:
 
     void* get_sym_ptr(void* ptr, const int& dst_rank_idx) const;
 
-    // Collective, as `ncclDevCommCreate` is; does nothing if `out` already exists
-    void create_dev_comm(jit::NoRefPtr& out, const bool& with_gin);
+    // Collective, as `ncclDevCommCreate` is. Does nothing if `gin_dev_comm` already exists
+    void create_gin_dev_comm();
 
     void finalize();
 };
