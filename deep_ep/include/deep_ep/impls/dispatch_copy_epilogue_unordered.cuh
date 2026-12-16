@@ -1,6 +1,6 @@
 #pragma once
 
-#include <deep_ep/common/compiled.cuh>
+#include <deep_ep/common/compiled_unordered.cuh>
 #include <deep_ep/common/diag_unordered.cuh>
 #include <deep_ep/common/layout.cuh>
 #include <deep_ep/common/layout_unordered.cuh>

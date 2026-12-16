@@ -11,6 +11,7 @@
 
 #include <deep_ep/common/exception.cuh>
 
+#include "../kernels/elastic/debug_checks_unordered.hpp"
 #include "../utils/format.hpp"
 #include "../utils/hash.hpp"
 #include "../utils/lazy_init.hpp"
@@ -65,8 +66,11 @@ public:
             flags += " -Xcompiler -rdynamic -lineinfo";
         if (get_env("EP_GIN_GDAKI_DEBUG", 0))
             flags += " -DNCCL_DEVICE_GIN_GDAKI_ENABLE_DEBUG=1";
+        if (not elastic::use_unordered_hybrid_kernel())
         if (const auto debug_checks = get_debug_checks(); debug_checks != 0)
             flags += fmt::format(" -DEP_DEBUG_CHECKS={}", debug_checks);
+        if (elastic::use_unordered_hybrid_kernel() and elastic::get_debug_check_mask() != 0)
+            flags += fmt::format(" -DEP_DEBUG_CHECKS={}", elastic::get_debug_check_mask());
         flags += fmt::format(" -I {}/include", nccl_root.c_str());
 
         // The NCCL the kernels run on, from the loaded library (`check_nccl_so` ties the JIT headers under
