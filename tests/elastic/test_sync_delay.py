@@ -38,7 +38,7 @@ import deep_ep
 from deep_ep.utils.envs import init_dist, dist_print
 from device_printf import capture_device_printf
 
-# `kNumMaxSyncDelayNs` and `kSyncDelaySeedShift` in `deep_ep/include/deep_ep/common/diag_gin.cuh`
+# `kNumMaxSyncDelayNs` and `kSyncDelaySeedShift` in `deep_ep/include/deep_ep/common/diag_gin_unordered.cuh`
 _MAX_DELAY_NS = 1 << 20
 _DELAY_WINDOW_SECONDS = 2**20 / 1e9
 
