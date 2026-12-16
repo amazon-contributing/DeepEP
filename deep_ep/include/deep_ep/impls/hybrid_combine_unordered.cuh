@@ -16,7 +16,7 @@
 #include <deep_ep/common/layout.cuh>
 #include <deep_ep/common/layout_unordered.cuh>
 #include <deep_ep/common/math.cuh>
-#include <deep_ep/common/ptx.cuh>
+#include <deep_ep/common/ptx_unordered.cuh>
 #include <deep_ep/impls/combine_utils.cuh>
 #include <deep_ep/impls/proxy_ring_unordered.cuh>
 
