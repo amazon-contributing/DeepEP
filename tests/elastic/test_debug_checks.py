@@ -33,8 +33,10 @@ import time
 import torch
 import torch.distributed as dist
 
-# The flag must be set before the first kernel compiles
+# The flags must be set before the first kernel compiles. Only the unordered kernels have the two checks
 os.environ['EP_DEBUG_CHECKS'] = 'token_integrity,token_sync'
+os.environ['EP_HYBRID_KERNEL'] = os.environ.get('EP_HYBRID_KERNEL') or 'unordered'
+assert os.environ['EP_HYBRID_KERNEL'] == 'unordered', 'The token checks exist only in the unordered kernels'
 
 import deep_ep
 from deep_ep.utils.envs import init_dist, dist_print
