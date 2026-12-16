@@ -205,6 +205,14 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
                                  kNumSMs, kNumThreads, kNumQPs, kNumTimeoutCycles, comm::kHybridCombineTag0, false, true, true>(
         gin, workspace_layout, scaleout_rank_idx, scaleup_rank_idx, sm_idx, thread_idx);
 
+    // Record this kernel's put source range (the scale-out send buffer) for the entry flush gate of the next
+    // unordered dispatch
+    if (sm_idx == 0 and thread_idx == 0) {
+        const auto put_src_range = workspace_layout.get_put_src_range_ptr();
+        put_src_range[0] = math::ptr_diff(scaleout_send_buffer.base, buffer);
+        put_src_range[1] = put_src_range[0] + scaleout_send_buffer.get_num_bytes();
+    }
+
     // Adjust register count at certain cases
     // TODO: support more cases, or try to make channel count more aligned
     const bool kAdjustRegisters = (kNumChannelsPerSM == 4 or kNumChannelsPerSM == 8) and not kUseExpandedLayout;
