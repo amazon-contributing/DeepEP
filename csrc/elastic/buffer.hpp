@@ -1093,7 +1093,8 @@ public:
                 .token_map_at_dispatch = token_map_at_dispatch_ptr,
                 .gin_indexed_signals_cnt = nccl_context->gin_config_unordered.gin_indexed_signals_cnt,
                 .double_buffer_forward = not prefer_overlap_with_compute or forward_double_buffer_fits,
-                .allow_multiple_reduction = allow_multiple_reduction, .do_expand = do_expand};
+                .allow_multiple_reduction = allow_multiple_reduction, .do_expand = do_expand,
+                .debug_checks = get_debug_check_mask()};
         }
 
         // Do dispatch into the buffers (with SM limitation)
@@ -1437,7 +1438,8 @@ public:
             unordered_args = {
                 .token_map_at_dispatch = token_map_at_dispatch_ptr,
                 .num_combined_tokens = num_combined_tokens,
-                .num_channels = num_channels};
+                .num_channels = num_channels,
+                .debug_checks = get_debug_check_mask()};
         }
 
         // Push data into remote buffers
