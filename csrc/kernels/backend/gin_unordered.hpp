@@ -13,13 +13,16 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 #include <nccl.h>
 #include <nccl_device.h>
 
+#include <deep_ep/common/compiled.cuh>
 #include <deep_ep/common/exception.cuh>
 #include <deep_ep/common/gin_resource_alloc_unordered.cuh>
 
+#include "../../jit/no_ref.hpp"
 #include "../../utils/system.hpp"
 
 namespace deep_ep::elastic {
@@ -72,6 +75,72 @@ static gin_alloc::GinResourceConfig configure_unordered_gin(const ncclComm_t& co
         printf("GIN layout: gin_context_cnt=%d, gin_indexed_signals_cnt=%d\n",
                gin_config.gin_context_cnt, gin_config.gin_indexed_signals_cnt);
     return gin_config;
+}
+
+// GIN device communicator of PP and Engram with `EP_HYBRID_KERNEL=unordered`. Both issue GIN even inside
+// one NVLink domain, where the buffer's own `dev_comm` carries none, so it is created on their first use
+struct UnorderedGinDevComm {
+    // The buffer's `dev_comm` when that carries GIN
+    jit::NoRefPtr handle;
+    bool allow_hybrid_mode = false;
+    // RDMA service level, passed to NCCL as the GIN traffic class
+    int sl_idx = 0;
+};
+
+// Collective, as `ncclDevCommCreate` is. Does nothing if the communicator already exists
+// NOTES: the requirements follow the constructor of `NCCLSymmetricMemoryContext`, keep them in sync. This only
+// creates one when the constructor skipped GIN, so `gin_config_unordered` holds only the context count and
+// `num_allocated_qps` is already resolved, and both keep the values the constructor produced
+template <typename Context>
+static void create_unordered_gin_dev_comm(Context& context) {
+    auto& gin_dev_comm = context.unordered_gin_dev_comm;
+    if (gin_dev_comm.handle.ptr != nullptr)
+        return;
+    const bool with_gin = get_env("EP_DISABLE_GIN", 0) == 0;
+
+    ncclCommProperties props = NCCL_COMM_PROPERTIES_INITIALIZER;
+    NCCL_CHECK(ncclCommQueryProperties(context.comm, &props));
+    ncclDevCommRequirements_t reqs = NCCL_DEV_COMM_REQUIREMENTS_INITIALIZER;
+    if (with_gin) {
+        EP_HOST_ASSERT(
+            (gin_dev_comm.allow_hybrid_mode ? props.railedGinType : props.ginType) != NCCL_GIN_TYPE_NONE and
+            "NCCL GIN is unavailable. This is usually due to a network configuration issue, "
+            "such as `allow_hybrid_mode=0` (disable direct RDMA kernels) in multi-plane network.");
+
+        // PP and Engram are upstream's kernels, so they take upstream's requirements, as in the constructor
+        reqs.ginContextCount = context.num_allocated_qps;  // PP and Engram: one GIN context per allocated QP
+        reqs.ginExclusiveContexts = true;                  // PP and Engram: exclusive contexts, as upstream
+        reqs.ginQueueDepth = kGinQPDepth;                  // PP and Engram: queue depth of each GIN context
+        reqs.ginTrafficClass = gin_dev_comm.sl_idx;        // PP and Engram: the buffer's RDMA service level
+        // PP and Engram: customized RDMA barrier needs extra signals
+        reqs.ginSignalCount = context.num_ranks + 2 * 2;
+        // PP and Engram: a hybrid buffer connects the rail peers, a direct buffer every rank
+        reqs.ginConnectionType = gin_dev_comm.allow_hybrid_mode ? NCCL_GIN_CONNECTION_RAIL : NCCL_GIN_CONNECTION_FULL;
+    }
+    if (context.use_unordered_hybrid_kernel)
+        context.gin_config_unordered = configure_unordered_gin(context.comm, reqs, context.num_ranks, with_gin,
+                                                               context.num_allocated_qps);
+
+#if NCCL_VERSION_CODE >= NCCL_VERSION(2, 31, 0)
+    reqs.useRuntimeVersion = true;  // PP and Engram: as the constructor, the loaded NCCL defines the layout
+    gin_dev_comm.handle.ptr = malloc(props.devCommRuntimeVersionSize);
+#else
+    int nccl_runtime_version;
+    NCCL_CHECK(ncclGetVersion(&nccl_runtime_version));
+    EP_HOST_ASSERT(NCCL_VERSION_CODE == nccl_runtime_version and "Prior to NCCL 2.31, NCCL compile-time and runtime versions must be the same. Please re-compile DeepEP.");
+    gin_dev_comm.handle.ptr = malloc(sizeof(ncclDevComm_t));
+#endif
+    EP_HOST_ASSERT(gin_dev_comm.handle.ptr != nullptr);
+    NCCL_CHECK(ncclDevCommCreate(context.comm, &reqs, static_cast<ncclDevComm_t*>(gin_dev_comm.handle.ptr)));
+}
+
+template <typename Context>
+static void destroy_unordered_gin_dev_comm(Context& context) {
+    auto& gin_dev_comm = context.unordered_gin_dev_comm;
+    if (gin_dev_comm.handle.ptr == nullptr or gin_dev_comm.handle.ptr == context.dev_comm.ptr)
+        return;
+    NCCL_CHECK(ncclDevCommDestroy(context.comm, static_cast<ncclDevComm_t*>(gin_dev_comm.handle.ptr)));
+    free(gin_dev_comm.handle.ptr);
 }
 
 }  // namespace deep_ep::elastic
