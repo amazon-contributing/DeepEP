@@ -20,6 +20,7 @@
 #include <nccl.h>
 #include <nccl_device.h>
 
+#include "gin_unordered.hpp"
 #include "symmetric.hpp"
 #include "../../jit/no_ref.hpp"
 
@@ -80,19 +81,15 @@ public:
     // NCCL handles
     ncclComm_t comm;
     jit::NoRefPtr dev_comm;
-    // GIN device communicator for PP and Engram: `dev_comm` itself when that carries GIN
-    jit::NoRefPtr gin_dev_comm;
     ncclWindow_t window;
     void* mapped_window_ptr;
     std::vector<void*> nvl_window_ptrs;
 
     // Configs
-    bool allow_hybrid_mode;
-    // RDMA service level, passed to NCCL as the GIN traffic class
-    int sl_idx;
     int num_allocated_qps;
     bool use_unordered_hybrid_kernel;
     elastic::gin_alloc::GinResourceConfig gin_config_unordered = {};
+    elastic::UnorderedGinDevComm unordered_gin_dev_comm = {};
 
     // Buffer size
     int64_t num_gpu_bytes;
@@ -108,9 +105,6 @@ public:
     // ~NCCLSymmetricMemoryContext();
 
     void* get_sym_ptr(void* ptr, const int& dst_rank_idx) const;
-
-    // Collective, as `ncclDevCommCreate` is; does nothing if `out` already exists
-    void create_dev_comm(jit::NoRefPtr& out, const bool& with_gin);
 
     void finalize();
 };
