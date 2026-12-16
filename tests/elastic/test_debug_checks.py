@@ -37,7 +37,7 @@ from deep_ep.utils.envs import init_dist, dist_print
 from deep_ep.utils.math import per_token_cast_to_fp8
 from device_printf import capture_device_printf
 
-# The rate limit in `deep_ep/include/deep_ep/common/diag.cuh`
+# The rate limit in `deep_ep/include/deep_ep/common/diag_unordered.cuh`
 _MAX_REPORTS_PER_WINDOW = 32
 _REPORT_WINDOW_SECONDS = 2 ** 30 / 1e9
 

@@ -42,7 +42,7 @@ import deep_ep
 from deep_ep.utils.envs import init_dist, dist_print
 from device_printf import capture_device_printf
 
-# `kNumMaxSyncDelayNs` and `kSyncDelaySeedShift` in `deep_ep/include/deep_ep/common/diag_gin.cuh`
+# `kNumMaxSyncDelayNs` and `kSyncDelaySeedShift` in `deep_ep/include/deep_ep/common/diag_gin_unordered.cuh`
 _MAX_DELAY_NS = 1 << 20
 _DELAY_WINDOW_SECONDS = 2**20 / 1e9
 
@@ -51,7 +51,7 @@ _DELAY_WINDOW_SECONDS = 2**20 / 1e9
 _NUM_SCALES = 8
 
 _ENGAGED = re.compile(r'DeepEP sync delay engaged: ([a-z ]+), first delay: (\d+) ns')
-# `kNames` in `deep_ep/include/deep_ep/common/diag_gin.cuh`, by the check that compiles the point
+# `kNames` in `deep_ep/include/deep_ep/common/diag_gin_unordered.cuh`, by the check that compiles the point
 _POINTS = {
     'sync_delay': ('dispatch entry', 'dispatch after entry barrier', 'dispatch exit', 'combine entry', 'combine after entry barrier'),
     'sync_delay_waits': ('dispatch notify gpu', 'dispatch notify scaleout', 'dispatch notify scaleup', 'dispatch forward', 'dispatch drain',
