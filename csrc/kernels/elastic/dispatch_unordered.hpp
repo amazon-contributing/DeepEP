@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "debug_checks_unordered.hpp"
+
 // MIT License
 //
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -31,6 +33,8 @@ struct UnorderedDispatchExtendedArgs {
     bool allow_multiple_reduction;
     // Expanded dispatch, selects the `token_map_at_dispatch` slot numbering
     bool do_expand;
+    // The mask of `EP_DEBUG_CHECKS`, the last template argument of the kernel
+    int debug_checks;
 };
 
 // Whether `num_buffers_per_channel` TMA token buffers per channel fit next to the notify area
