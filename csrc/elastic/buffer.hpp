@@ -237,7 +237,7 @@ public:
     void engram_write(const torch::Tensor& storage, const std::optional<torch::Tensor>& sf) {
         // Ensure previous fetch are finished
         barrier(false, true);
-        nccl_context->create_dev_comm(nccl_context->gin_dev_comm, true);
+        nccl_context->create_gin_dev_comm();
 
         const auto compute_stream = at::cuda::getCurrentCUDAStream();
 
@@ -358,7 +358,7 @@ public:
 
         // The PP kernels send on the world team, which the hybrid GIN requirements do not provide
         EP_HOST_ASSERT(not allow_hybrid_mode and "PP does not support `allow_hybrid_mode`");
-        nccl_context->create_dev_comm(nccl_context->gin_dev_comm, true);
+        nccl_context->create_gin_dev_comm();
 
         EP_HOST_ASSERT(num_max_tensor_bytes > 0 and num_max_inflight_tensors > 0);
         EP_HOST_ASSERT(num_max_tensor_bytes * num_max_inflight_tensors * 2 * 2 <= num_buffer_bytes);
