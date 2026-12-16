@@ -356,7 +356,7 @@ The library provides some environment variables, which may be useful:
     - `EP_JIT_DUMP_SASS`: `0` or `1`, dump SASS output, `0` by default
 - Debug and profiling
     - `EP_GIN_GDAKI_DEBUG`: `0` or `1`, enable NCCL Gin GDAKI debugging output, `0` by default
-    - `EP_DEBUG_CHECKS`: debug checks compiled into the kernels, off when unset or `0`. `1` or `all` turns on every check except `sync_delay`, a comma-separated list of the names below turns on single checks
+    - `EP_DEBUG_CHECKS`: debug checks compiled into the kernels, off when unset or `0`. `1` or `all` turns on every check except `sync_delay`, a comma-separated list of the names below turns on single checks. `token_integrity`, `token_sync` and `sync_delay` are checks of the unordered kernels, and `EP_HYBRID_KERNEL=ordered` stops with an error on these three names
         - `queue`: after a network wait of the unordered kernels times out, a short timed flush of the waiting warp's GIN context prints whether this rank's NIC had completed every write posted on it (`NIC drained: 1`) or still held some (`0`). GIN flush timeouts then also print the context id and wait one second before trapping
         - `token_integrity`: checks that each dispatched and combined token is valid. It runs only with `EP_HYBRID_KERNEL=unordered` on a buffer with `allow_hybrid_mode`. The check is best effort. It adds a few percent to the dispatch and combine time, so use it only when you debug
         - `token_sync`: checks that the synchronization resources of DeepEP are in the expected state, and stops with an error if one is not. It adds a small amount of latency, so use it only when you debug
