@@ -10,12 +10,13 @@
 //
 // THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-// The `token_sync`, `sync_delay` and `sync_delay_waits` checks of `EP_DEBUG_CHECKS`. The bits are in `compiled.cuh`, see `diag_unordered.cuh`
+// The `token_sync`, `sync_delay` and `sync_delay_waits` checks of `EP_DEBUG_CHECKS`. The bits are in `compiled_unordered.cuh`, see `diag_unordered.cuh`
 
 #include <cuda/ptx>
 #include <nccl_device.h>
 
 #include <deep_ep/common/comm_unordered.cuh>
+#include <deep_ep/common/compiled_unordered.cuh>
 #include <deep_ep/common/ptx.cuh>
 
 namespace deep_ep::elastic::diag {
