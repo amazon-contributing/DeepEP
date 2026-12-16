@@ -13,7 +13,7 @@
 
 #include <deep_ep/common/comm_unordered.cuh>
 #include <deep_ep/common/compiled.cuh>
-#include <deep_ep/common/diag_gin.cuh>
+#include <deep_ep/common/diag_gin_unordered.cuh>
 #include <deep_ep/common/exception.cuh>
 #include <deep_ep/common/gin_resource_alloc_unordered.cuh>
 #include <deep_ep/common/layout.cuh>
