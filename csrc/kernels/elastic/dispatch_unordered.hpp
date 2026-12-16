@@ -42,3 +42,5 @@ inline bool dispatch_tma_pool_fits(const int& num_buffers_per_channel, const int
 }
 
 }  // namespace deep_ep::elastic
+
+#include "dispatch_copy_epilogue_unordered.hpp"
