@@ -23,12 +23,8 @@
 # The reports come from device printf, so the test captures file descriptor 1.
 
 import argparse
-import contextlib
-import ctypes
 import os
 import re
-import sys
-import tempfile
 import time
 import torch
 import torch.distributed as dist
@@ -39,6 +35,7 @@ os.environ['EP_DEBUG_CHECKS'] = 'token_integrity,token_sync'
 import deep_ep
 from deep_ep.utils.envs import init_dist, dist_print
 from deep_ep.utils.math import per_token_cast_to_fp8
+from device_printf import capture_device_printf
 
 # The rate limit in `deep_ep/include/deep_ep/common/diag.cuh`
 _MAX_REPORTS_PER_WINDOW = 32
@@ -51,32 +48,6 @@ _COMBINE_REPORT = re.compile(r'non-finite token in combine, rank: (\d+), token: 
                              r'bad elements: (\d+)/\d+, first bad: (\d+)')
 _NOT_PRINTED_REPORT = re.compile(r'(\d+) more reports were not printed')
 _SIGNAL_REPORT = 'GIN signal skew'
-
-
-@contextlib.contextmanager
-def capture_device_printf(lines: list):
-    """Capture what this process writes to file descriptor 1, device printf included."""
-    libc = ctypes.CDLL(None)
-    torch.cuda.synchronize()
-    libc.fflush(None)
-    with tempfile.TemporaryFile(mode='w+') as f:
-        saved_fd = os.dup(1)
-        os.dup2(f.fileno(), 1)
-        try:
-            yield
-            torch.cuda.synchronize()
-            libc.fflush(None)
-        except BaseException:
-            # A check that traps fails the step here: show what the kernels printed before the trap
-            libc.fflush(None)
-            f.seek(0)
-            sys.stderr.write(f.read())
-            raise
-        finally:
-            os.dup2(saved_fd, 1)
-            os.close(saved_fd)
-        f.seek(0)
-        lines.extend(line for line in f.read().splitlines() if _REPORT in line)
 
 
 def expect(condition: bool, message: str):
@@ -113,7 +84,7 @@ def test_debug_checks(buffer: deep_ep.ElasticBuffer, args: argparse.Namespace):
     # Clean data: no report from any check
     dist_print(' > Clean dispatch and combine', once_in_node=True)
     lines = []
-    with capture_device_printf(lines):
+    with capture_device_printf(lines, _REPORT):
         recv_x, _, recv_topk_weights, handle, _ = dispatch(x)
         combine(recv_x, handle, recv_topk_weights)
         dispatch(per_token_cast_to_fp8(x))
@@ -127,7 +98,7 @@ def test_debug_checks(buffer: deep_ep.ElasticBuffer, args: argparse.Namespace):
         if rank == src_rank:
             (planted if name == 'BF16' else planted[0])[src_token, bad_elem] = float('nan')
         lines = []
-        with capture_device_printf(lines):
+        with capture_device_printf(lines, _REPORT):
             dispatch(planted)
         reports = [_DISPATCH_REPORT.search(line) for line in lines]
         expect(all(reports), f'{name}: unexpected report: {lines}')
@@ -157,7 +128,7 @@ def test_debug_checks(buffer: deep_ep.ElasticBuffer, args: argparse.Namespace):
     dist.broadcast(owner, src=src_rank)
     owner_rank, owner_token = owner.tolist()
     lines = []
-    with capture_device_printf(lines):
+    with capture_device_printf(lines, _REPORT):
         combine(combine_x, handle, recv_topk_weights)
     reports = [_COMBINE_REPORT.search(line) for line in lines]
     expect(all(reports), f'combine: unexpected report: {lines}')
@@ -182,7 +153,7 @@ def test_debug_checks(buffer: deep_ep.ElasticBuffer, args: argparse.Namespace):
         if burst > 0:
             time.sleep(_REPORT_WINDOW_SECONDS * 1.2)
         lines = []
-        with capture_device_printf(lines):
+        with capture_device_printf(lines, _REPORT):
             _, _, _, handle, _ = dispatch(all_bad_x)
         num_recv_tokens = handle.psum_num_recv_tokens_per_scaleup_rank[-1].item()
         num_reports = sum(1 for line in lines if _DISPATCH_REPORT.search(line))
@@ -296,7 +267,7 @@ def test_corruption(buffer: deep_ep.ElasticBuffer, args: argparse.Namespace):
         budget.reserve(2)
         x_run = x.clone()
         lines = []
-        with capture_device_printf(lines):
+        with capture_device_printf(lines, _REPORT):
             # Queue the write first: dispatch waits for the CPU, and the write must land while dispatch runs
             overwrite_later(x_run, [victims[i] % num_tokens for i in mine],
                             [bad_value(patterns[i], inf_elems[i]) for i in mine], delay)
@@ -339,7 +310,7 @@ def test_corruption(buffer: deep_ep.ElasticBuffer, args: argparse.Namespace):
         budget.reserve(2)
         combine_x = recv_x.clone()
         lines = []
-        with capture_device_printf(lines):
+        with capture_device_printf(lines, _REPORT):
             overwrite_later(combine_x, [victims[i] % min_num_recv_tokens for i in mine],
                             [bad_value(patterns[i], inf_elems[i]) for i in mine], delay)
             combined_x = combine(combine_x)
@@ -378,7 +349,7 @@ def test_corruption(buffer: deep_ep.ElasticBuffer, args: argparse.Namespace):
             dist.all_reduce(flips_nonfinite)
             budget.reserve(flips_nonfinite.sum().item())
             lines = []
-            with capture_device_printf(lines):
+            with capture_device_printf(lines, _REPORT):
                 recv_x, _, _, handle, _ = dispatch(x_run)
             recv_payload = recv_x if name == 'BF16' else recv_x[0]
             num_recv_tokens = handle.psum_num_recv_tokens_per_scaleup_rank[-1].item()
@@ -417,7 +388,7 @@ def test_token_sync(buffer: deep_ep.ElasticBuffer, args: argparse.Namespace):
 
     dist_print(' > Dispatch and combine', once_in_node=True)
     lines = []
-    with capture_device_printf(lines):
+    with capture_device_printf(lines, _REPORT):
         for _ in range(args.num_signal_iters):
             dispatch_and_combine()
     expect(not any(_SIGNAL_REPORT in line for line in lines), f'signal reports: {lines}')

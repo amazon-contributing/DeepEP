@@ -187,6 +187,9 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
         comm::unordered::get_qp_mode<kNumSMs, kNumQPs, kNumChannelsPerSM, true>(sm_idx, gin_channel_in_sm);
     const auto gin = handle::NCCLGin(nccl_dev_comm, nccl_window, qp_idx, sharing_mode);
 
+    if constexpr (kDebugChecks & kDebugCheckSyncDelay)
+        diag::sync_delay<diag::kSyncDelayCombineEntry>(scaleout_rank_idx * kNumScaleupRanks + scaleup_rank_idx);
+
     // Flush the previous kernel's puts before this kernel writes `buffer`. Flush all the contexts, as
     // the previous kernel can use a different QP count. SM 0 does not flush, as in the hybrid barrier:
     // it runs the scale-up leg, and a flush on it delays that leg. The grid sync at the start of the
@@ -204,6 +207,9 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
     comm::unordered::gpu_barrier<true, kNumScaleoutRanks, kNumScaleupRanks,
                                  kNumSMs, kNumThreads, kNumQPs, kNumTimeoutCycles, comm::kHybridCombineTag0, false, true, true>(
         gin, workspace_layout, scaleout_rank_idx, scaleup_rank_idx, sm_idx, thread_idx);
+
+    if constexpr (kDebugChecks & kDebugCheckSyncDelay)
+        diag::sync_delay<diag::kSyncDelayCombineBody>(scaleout_rank_idx * kNumScaleupRanks + scaleup_rank_idx);
 
     // Adjust register count at certain cases
     // TODO: support more cases, or try to make channel count more aligned
@@ -527,6 +533,9 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
                 .get_token_buffer(batch_start_slot[dst])
                 .get_base_ptr();
 
+            if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
+                diag::sync_delay<diag::kSyncDelayCombineRing>(scaleout_rank_idx * kNumScaleupRanks + scaleup_rank_idx);
+
             // Wait for a free ring slot. Timed: this is the producer half of the hand-off with
             // the proxy warp, so if the proxy stops draining this ring the warp parks here with
             // nothing to report — the SM stays at 100% and no timeout or Xid fires.
@@ -611,6 +620,9 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
             #pragma unroll
             for (int j = 0; j < kNumScaleupRanksPerLane; ++ j)
                 stored_is_scaleup_rank_needed[j] = (scaleup_mask >> (j * 32 + lane_idx)) & 1;
+
+            if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
+                diag::sync_delay<diag::kSyncDelayCombineScaleup>(scaleout_rank_idx * kNumScaleupRanks + scaleup_rank_idx);
 
             // Wait all tails to arrive
             comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
@@ -959,6 +971,9 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
                 // rings, so no WQE is left un-rung.
                 issue_put(pend, pend_ring, true);
             }
+
+            if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
+                diag::sync_delay<diag::kSyncDelayCombineScaleout>(scaleout_rank_idx * kNumScaleupRanks + scaleup_rank_idx);
 
             // Wait for the peers' puts to this SM: its signal must advance by the expected count
             const auto shadow_ptr = rail_ctx.gin.getSignalShadowPtr(rail_signal_id);
