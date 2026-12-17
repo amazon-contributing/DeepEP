@@ -32,8 +32,8 @@ inline bool use_unordered_hybrid_kernel() {
         } else {
             EP_HOST_ASSERT(false and "EP_HYBRID_KERNEL must be `ordered` or `unordered`");
         }
-        if (get_env<int>("EP_BUFFER_DEBUG"))
-            printf("DeepEP hybrid kernel selection: %s\n", result ? "unordered" : "ordered");
+        if (result and get_env<int>("EP_BUFFER_DEBUG"))
+            printf("DeepEP hybrid kernel selection: unordered\n");
         return result;
     }();
     return unordered;
