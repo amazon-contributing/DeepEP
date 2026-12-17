@@ -798,6 +798,9 @@ class ElasticBuffer:
         assert num_scaleout_topk == 0
 
         # Get bandwidth
+        if rdma_gbs == 0 and self.num_rdma_ranks > 1 and self.unordered_hybrid_kernel:
+            from ..utils.envs_unordered import _get_unordered_rdma_gbs
+            rdma_gbs = _get_unordered_rdma_gbs()
         if rdma_gbs == 0 and self.num_rdma_ranks > 1:
             rdma_gbs = get_rdma_gbs()
         if nvlink_gbs == 0:
