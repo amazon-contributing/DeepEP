@@ -1,5 +1,16 @@
 #pragma once
 
+// MIT License
+//
+// Copyright (c) 2025 DeepSeek
+// Changes and additions copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 #include <deep_ep/common/compiled.cuh>
 #include <deep_ep/common/diag.cuh>
 #include <deep_ep/common/layout.cuh>
@@ -9,6 +20,10 @@
 
 
 namespace deep_ep::elastic {
+
+__forceinline__ __device__ void fence_proxy_async_global() {
+    asm volatile("fence.proxy.async.global;" ::: "memory");
+}
 
 template <bool kDoExpand, bool kCachedMode, bool kDoZeroPadding,
           // NOTES: this channel concept only applies for scale-out ranks
@@ -62,6 +77,28 @@ dispatch_copy_epilogue_impl(void* buffer, void* workspace,
     // NOTES: PDL is used, please do not use `__ldg`
     cudaGridDependencySynchronize();
 
+    // The unordered dispatch does not end in a scale-up barrier: each peer's forward warps add to a done counter here
+    // once their stores are complete, and the epilogue waits per peer before reading that peer's segment
+    constexpr bool kWaitDispatchDone = kNumScaleoutRanks > 1 and kNumScaleupRanks > 1;
+    const auto workspace_layout = layout::WorkspaceLayout(workspace, kNumScaleoutRanks, kNumScaleupRanks, kNumExperts);
+    int done_target = 0;
+    if constexpr (kWaitDispatchDone)
+        done_target = *workspace_layout.get_dispatch_done_target_ptr();
+    const auto wait_peer_done = [&](const int& peer_idx) __attribute__((always_inline)) {
+        constexpr int64_t kNumTimeoutCycles = 200ll * 1000 * 1000 * 1000;
+        const auto start_clock = clock64();
+        while (static_cast<int>(static_cast<uint32_t>(ptx::ld_acquire_sys<int>(
+                   workspace_layout.get_dispatch_done_counter_ptr(peer_idx))) - static_cast<uint32_t>(done_target)) < 0) {
+            if (clock64() - start_clock >= kNumTimeoutCycles) {
+                printf("DeepEP dispatch copy epilogue (peer done) timeout, scale-out: %d, scale-up: %d, peer: %d, "
+                       "done: %d, target: %d\n", scaleout_rank_idx, scaleup_rank_idx, peer_idx,
+                       ptx::ld_acquire_sys<int>(workspace_layout.get_dispatch_done_counter_ptr(peer_idx)), done_target);
+                ptx::trap();
+            }
+        }
+    };
+    int waited_rank_idx = -1;
+
     // For no CPU sync case, the number of received tokens should be read from the GPU tensor
     if (num_recv_tokens == kNumMaxTokensPerRank * kNumRanks)
         num_recv_tokens = psum_num_recv_tokens_per_scaleup_rank[kNumScaleupRanks - 1];
@@ -69,8 +106,21 @@ dispatch_copy_epilogue_impl(void* buffer, void* workspace,
     // Current rank indices should be maintained
     int current_rank_idx = -1, stored_psum_num_recv_tokens;
     int current_rank_start = 0, current_rank_end = 0;
+    int token_offset = 0;
+    if constexpr (kWaitDispatchDone)
+        token_offset = scaleup_rank_idx > 0 ? psum_num_recv_tokens_per_scaleup_rank[scaleup_rank_idx - 1] : 0;
     #pragma unroll
-    for (int i = global_warp_idx; i < num_recv_tokens; i += kNumWarps * kNumSMs) {
+    for (int j = global_warp_idx; j < num_recv_tokens; j += kNumWarps * kNumSMs) {
+        int i = j;
+        if constexpr (kWaitDispatchDone) {
+            i = j + token_offset;
+            if (i >= num_recv_tokens) {
+                i -= num_recv_tokens;
+                if (current_rank_start > i)
+                    current_rank_idx = -1, current_rank_start = 0, current_rank_end = 0;
+            }
+        }
+
         // Calculate token index in the buffer
         while (i >= current_rank_end) {
             current_rank_idx += 1;
@@ -80,6 +130,13 @@ dispatch_copy_epilogue_impl(void* buffer, void* workspace,
                 stored_psum_num_recv_tokens = psum_num_recv_tokens_per_scaleup_rank[current_rank_idx + lane_idx];
             current_rank_start = current_rank_end;
             current_rank_end = ptx::exchange(stored_psum_num_recv_tokens, stored_lane_idx);
+        }
+        if (kWaitDispatchDone and current_rank_idx != waited_rank_idx) {
+            if (lane_idx == 0)
+                wait_peer_done(current_rank_idx);
+            __syncwarp();
+            fence_proxy_async_global();
+            waited_rank_idx = current_rank_idx;
         }
         const auto buffer_token = scaleup_buffer.get_rank_buffer(current_rank_idx).get_token_buffer(i - current_rank_start);
 
@@ -234,7 +291,11 @@ dispatch_copy_epilogue_impl(void* buffer, void* workspace,
     // Or you can understand it as writing the tail at once
     if constexpr (kDoCreateLinkedList) {
         constexpr int kNumScaleupRanksPerLane = math::constexpr_ceil_div(kNumScaleupRanks, 32);
-        const auto workspace_layout = layout::WorkspaceLayout(workspace, kNumScaleoutRanks, kNumScaleupRanks, kNumExperts);
+        if (kWaitDispatchDone and global_warp_idx < kNumChannels) {
+            for (int j = lane_idx; j < kNumScaleupRanks; j += 32)
+                wait_peer_done(j);
+            __syncwarp();
+        }
         for (int i = global_warp_idx; i < kNumChannels; i += kNumSMs * kNumWarps) {
             #pragma unroll
             for (int j = 0; j < kNumScaleupRanksPerLane; ++ j) {
