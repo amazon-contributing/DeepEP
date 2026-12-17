@@ -11,6 +11,7 @@
 // THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #include <optional>
+#include <sstream>
 #include <string>
 
 #include <deep_ep/common/compiled_unordered.cuh>
@@ -26,20 +27,25 @@ static int unordered_debug_check_bit(const std::string& name) {
     for (const auto& check: kUnorderedDebugCheckNames)
         if (name == check.name)
             return check.bit;
-    return debug_check_bit(name);
+    EP_HOST_UNREACHABLE(fmt::format("Unknown check in EP_DEBUG_CHECKS: {}", name));
 }
 
-// The mask of `EP_DEBUG_CHECKS` for the unordered kernels, read once per process: the checks of `compiled.cuh`
-// and of `compiled_unordered.cuh`. The JIT generators pass it to the kernels as the template argument `kDebugChecks`
+// The mask of `EP_DEBUG_CHECKS` for the unordered kernels, read once per process. "" and "0" give no check, "1"
+// and "all" every check, and a comma-separated list the named checks. An unknown name stops here, before any
+// kernel is compiled. The JIT generators pass the mask to the kernels as the template argument `kDebugChecks`
 static int get_debug_check_mask() {
     static const int mask = [] {
         const auto value = get_env<std::string>("EP_DEBUG_CHECKS");
         int result = 0;
-        // `debug_check_names` expands "1" and "all" to the names of `compiled.cuh` only
-        if (value == "1" or value == "all")
+        if (value.empty() or value == "0")
+            return result;
+        if (value == "1" or value == "all") {
             for (const auto& check: kUnorderedDebugCheckNames)
                 result |= check.bit;
-        for (const auto& name: debug_check_names(value))
+            return result;
+        }
+        std::stringstream list(value);
+        for (std::string name; std::getline(list, name, ',');)
             result |= unordered_debug_check_bit(name);
         return result;
     }();

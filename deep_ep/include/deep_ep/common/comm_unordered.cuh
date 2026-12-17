@@ -16,6 +16,7 @@
 #include <nccl_device.h>
 
 #include <deep_ep/common/comm.cuh>
+#include <deep_ep/common/compiled_unordered.cuh>
 #include <deep_ep/common/qp_mapping_unordered.cuh>
 
 // Channel-to-QP mapping and GIN barrier for the unordered hybrid kernels
@@ -51,7 +52,7 @@ template <int64_t kNumTimeoutCycles, typename gin_t, typename coop_t>
 __device__ __forceinline__ void flush_with_timeout(const gin_t& gin, const coop_t& coop) {
     if (gin.flush(coop, cuda::memory_order_acquire, ncclGin_None{},
                   static_cast<uint64_t>(kNumTimeoutCycles)) != ncclSuccess) {
-        if constexpr (kReportGinQueue) {
+        if constexpr (kUnorderedReportGinQueue) {
             // Name the context and give the other warps' timeout reports a second to print before the trap
             printf("DeepEP Gin flush timeout, sm: %d, thread: %d, ctx: %d\n",
                    static_cast<int>(blockIdx.x), static_cast<int>(threadIdx.x), static_cast<int>(gin.contextId));
@@ -77,7 +78,7 @@ __device__ __forceinline__ void flush_gin_contexts(const ncclDevComm_t& nccl_dev
 // holds writes. Compiled out otherwise, since the inlined flush changes the register allocation of the kernels.
 __device__ __forceinline__ void report_gin_queue(const ncclGin& gin,
                                                  const int& scaleout_rank_idx, const int& scaleup_rank_idx) {
-    if constexpr (kReportGinQueue) {
+    if constexpr (kUnorderedReportGinQueue) {
         const auto mask = __activemask();
         if (threadIdx.x % 32 == __ffs(mask) - 1) {
             const bool drained = gin.flush(ncclCoopThread(), cuda::memory_order_acquire, ncclGin_None{},

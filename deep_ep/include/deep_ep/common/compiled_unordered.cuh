@@ -12,14 +12,27 @@
 
 #include <deep_ep/common/compiled.cuh>
 
+#ifndef EP_DEBUG_CHECKS
+#define EP_DEBUG_CHECKS 0
+#endif
+
 namespace deep_ep {
 
-// Debug checks that only the unordered kernels have. They share the mask of `EP_DEBUG_CHECKS` with the checks in
-// `compiled.cuh` and take the bits after them
+// Debug checks of the unordered kernels, one bit each in the mask of `EP_DEBUG_CHECKS`. The host maps the names
+// to these bits (`get_debug_check_mask` in `csrc/kernels/elastic/debug_checks_unordered.hpp`). The default build
+// has none
+constexpr int kDebugCheckQueue = 1 << 0;   // Report the GIN queue of a context whose flush times out
 constexpr int kDebugCheckTokens = 1 << 1;   // Scan each token in the dispatch and combine epilogues
 constexpr int kDebugCheckTokenSync = 1 << 2;   // Check the GIN signals at the entry of the unordered kernels
+// The GIN wrappers have no template argument for the mask, so the queue report reads the macro
+constexpr bool kUnorderedReportGinQueue = (EP_DEBUG_CHECKS & kDebugCheckQueue) != 0;
 
-constexpr DebugCheckName kUnorderedDebugCheckNames[] = {{"token_integrity", kDebugCheckTokens},
-                                                       {"token_sync", kDebugCheckTokenSync}};
+struct UnorderedDebugCheckName {
+    const char* name;
+    int bit;
+};
+constexpr UnorderedDebugCheckName kUnorderedDebugCheckNames[] = {{"queue", kDebugCheckQueue},
+                                                                {"token_integrity", kDebugCheckTokens},
+                                                                {"token_sync", kDebugCheckTokenSync}};
 
 } // namespace deep_ep
