@@ -531,7 +531,7 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
             // the proxy warp, so if the proxy stops draining this ring the warp parks here with
             // nothing to report — the SM stays at 100% and no timeout or Xid fires.
             comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
-                const auto ring_tail = ptx::ld_acquire_cta(my_tail_ptr);
+                const auto ring_tail = ptx::unordered_ld_acquire_cta(my_tail_ptr);
                 if (my_head - ring_tail < static_cast<unsigned>(kProxyRingDepth))
                     return true;
 
@@ -552,7 +552,7 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
             my_ring[slot].dst = dst;
 
             __threadfence();
-            ptx::st_release_cta(&my_head, my_head + 1);
+            ptx::unordered_st_release_cta(&my_head, my_head + 1);
 
             batch_count[dst] = 0;
         };
@@ -566,7 +566,7 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
             if (batch_count[dst] == kBatchSize or dst_exhausted)
                 issue_batched_rdma(dst);
             if (-- num_remote_slots_remaining == 0)
-                ptx::st_release_cta(proxy_ring_layout.get_done(forward_warp_idx), 1);
+                ptx::unordered_st_release_cta(proxy_ring_layout.get_done(forward_warp_idx), 1);
         };
 
         int last_src_scaleout_rank_idx = -1;
@@ -783,7 +783,7 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
             for (int dst = 0; dst < kNumScaleoutRanks; ++ dst)
                 issue_batched_rdma(dst);
 
-            ptx::st_release_cta(proxy_ring_layout.get_done(forward_warp_idx), 1);
+            ptx::unordered_st_release_cta(proxy_ring_layout.get_done(forward_warp_idx), 1);
         }
         __syncwarp();
 
@@ -885,11 +885,11 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
                         continue;
                     }
 
-                    const unsigned head = ptx::ld_acquire_cta(proxy_ring_layout.get_head(forward_warp_idx));
+                    const unsigned head = ptx::unordered_ld_acquire_cta(proxy_ring_layout.get_head(forward_warp_idx));
 
                     if (tail[forward_warp_idx] == head) {
-                        if (ptx::ld_acquire_cta(proxy_ring_layout.get_done(forward_warp_idx)) == 1 and
-                            tail[forward_warp_idx] == ptx::ld_acquire_cta(proxy_ring_layout.get_head(forward_warp_idx))) {
+                        if (ptx::unordered_ld_acquire_cta(proxy_ring_layout.get_done(forward_warp_idx)) == 1 and
+                            tail[forward_warp_idx] == ptx::unordered_ld_acquire_cta(proxy_ring_layout.get_head(forward_warp_idx))) {
                             ring_done[forward_warp_idx] = true;
                             ++ num_forward_warps_done_cnt;
                             any_ring_finished = true;
@@ -902,7 +902,7 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
                     total_pending += pending_count[forward_warp_idx];
 
                     // A non-empty ring can still have a finished producer.
-                    if (ptx::ld_acquire_cta(proxy_ring_layout.get_done(forward_warp_idx)) != 0)
+                    if (ptx::unordered_ld_acquire_cta(proxy_ring_layout.get_done(forward_warp_idx)) != 0)
                         any_ring_finished = true;
                 }
 
@@ -926,7 +926,7 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
                         ncclGin_SignalAdd{rail_signal_id, static_cast<uint64_t>(1)}
                     );
                     ++ tail[ring_idx];
-                    ptx::st_release_cta(proxy_ring_layout.get_tail(ring_idx), tail[ring_idx]);
+                    ptx::unordered_st_release_cta(proxy_ring_layout.get_tail(ring_idx), tail[ring_idx]);
                 };
 
                 if (not drain_now) {

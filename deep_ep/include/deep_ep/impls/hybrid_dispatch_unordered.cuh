@@ -19,7 +19,7 @@
 #include <deep_ep/common/layout.cuh>
 #include <deep_ep/common/layout_unordered.cuh>
 #include <deep_ep/common/math.cuh>
-#include <deep_ep/common/ptx.cuh>
+#include <deep_ep/common/ptx_unordered.cuh>
 #include <deep_ep/impls/combine_utils.cuh>
 
 
@@ -326,7 +326,7 @@ hybrid_unordered_dispatch_impl(
             for (int s = 0; s < num_sub_parts_at<kNumSubParts>(part_size(k)); ++ s)
                 *src_buffer.get_token_buffer(sub_slot(k, s)).get_hdr_ptr() = 0;
         }
-        ptx::fence_release_sys();
+        ptx::unordered_fence_release_sys();
     }
 
     // Debug check: the GIN signals must be in the expected state before the entry barrier

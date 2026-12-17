@@ -347,34 +347,6 @@ __forceinline__ __device__ void st_release_sys(void* ptr, dtype_t value) {
     }
 }
 
-template <typename dtype_t>
-__forceinline__ __device__ dtype_t ld_acquire_cta(const dtype_t* ptr) {
-    if constexpr (sizeof(dtype_t) == 4) {
-        uint32_t value;
-        asm volatile("ld.acquire.cta.u32 %0, [%1];" : "=r"(value) : "l"(ptr));
-        return reinterpret_cast<const dtype_t&>(value);
-    } else if constexpr (sizeof(dtype_t) == 8) {
-        uint64_t value;
-        asm volatile("ld.acquire.cta.u64 %0, [%1];" : "=l"(value) : "l"(ptr));
-        return reinterpret_cast<const dtype_t&>(value);
-    } else {
-        EP_STATIC_ASSERT(sizeof(dtype_t) == 4 or sizeof(dtype_t) == 8, "Invalid data type length");
-    }
-}
-
-template <typename dtype_t>
-__forceinline__ __device__ void st_release_cta(void* ptr, dtype_t value) {
-    if constexpr (sizeof(dtype_t) == 4) {
-        uint32_t int_value = reinterpret_cast<const uint32_t&>(value);
-        asm volatile("st.release.cta.u32 [%0], %1;" :: "l"(ptr), "r"(int_value));
-    } else if constexpr (sizeof(dtype_t) == 8) {
-        uint64_t int_value = reinterpret_cast<const uint64_t&>(value);
-        asm volatile("st.release.cta.u64 [%0], %1;" :: "l"(ptr), "l"(int_value));
-    } else {
-        EP_STATIC_ASSERT(sizeof(dtype_t) == 4 or sizeof(dtype_t) == 8, "Invalid data type length");
-    }
-}
-
 // Adjust registers
 template <int kNumRegs>
 __device__ __forceinline__ void warpgroup_reg_alloc(){
@@ -389,10 +361,6 @@ __device__ __forceinline__ void warpgroup_reg_dealloc(){
 /// General fences
 __device__ __forceinline__ void fence_acq_rel_sys() {
     asm volatile("fence.acq_rel.sys;" ::: "memory");
-}
-
-__device__ __forceinline__ void fence_release_sys() {
-    asm volatile("fence.release.sys;" ::: "memory");
 }
 
 /// Intrinsics

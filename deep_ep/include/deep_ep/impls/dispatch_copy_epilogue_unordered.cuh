@@ -5,7 +5,7 @@
 #include <deep_ep/common/layout.cuh>
 #include <deep_ep/common/layout_unordered.cuh>
 #include <deep_ep/common/math.cuh>
-#include <deep_ep/common/ptx.cuh>
+#include <deep_ep/common/ptx_unordered.cuh>
 
 
 namespace deep_ep::elastic {
@@ -264,7 +264,7 @@ dispatch_copy_epilogue_impl(void* buffer, void* workspace,
         __syncwarp();
 
         // Zero out the TMA buffer's hidden region in smem
-        ptx::st_bulk<kNumHiddenBytes>(tma_buffer.get_hidden_ptr());
+        ptx::unordered_st_bulk<kNumHiddenBytes>(tma_buffer.get_hidden_ptr());
 
         // Read all expert unaligned counts in parallel
         constexpr int kNumExpertsPerLane = math::constexpr_ceil_div(kNumExpertsPerRank, 32);
