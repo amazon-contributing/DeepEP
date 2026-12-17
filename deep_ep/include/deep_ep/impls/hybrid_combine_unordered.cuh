@@ -530,7 +530,7 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
             // Wait for a free ring slot. Timed: this is the producer half of the hand-off with
             // the proxy warp, so if the proxy stops draining this ring the warp parks here with
             // nothing to report — the SM stays at 100% and no timeout or Xid fires.
-            comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
+            comm::unordered::timeout_while<kNumTimeoutCycles>(gin, [&](const bool& is_last_check) {
                 const auto ring_tail = ptx::ld_acquire_cta(my_tail_ptr);
                 if (my_head - ring_tail < static_cast<unsigned>(kProxyRingDepth))
                     return true;
@@ -613,7 +613,7 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
                 stored_is_scaleup_rank_needed[j] = (scaleup_mask >> (j * 32 + lane_idx)) & 1;
 
             // Wait all tails to arrive
-            comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
+            comm::unordered::timeout_while<kNumTimeoutCycles>(gin, [&](const bool& is_last_check) {
                 bool arrived = true;
                 #pragma unroll
                 for (int j = 0; j < kNumScaleupRanksPerLane; ++ j)
@@ -963,7 +963,7 @@ hybrid_unordered_combine_impl(nv_bfloat16* x,
             // Wait for the peers' puts to this SM: its signal must advance by the expected count
             const auto shadow_ptr = rail_ctx.gin.getSignalShadowPtr(rail_signal_id);
             const auto target = (*shadow_ptr += static_cast<uint64_t>(sm_num_expected_arrivals));
-            comm::timeout_while<kNumTimeoutCycles>([=](const bool& is_last_check) {
+            comm::unordered::timeout_while<kNumTimeoutCycles>(gin, [=](const bool& is_last_check) {
                 const auto signal =
                     rail_ctx.gin.readSignal(rail_signal_id, comm::unordered::kNumSignalBits, cuda::memory_order_acquire);
                 if (comm::unordered::signal_delta(signal, target) >= 0)

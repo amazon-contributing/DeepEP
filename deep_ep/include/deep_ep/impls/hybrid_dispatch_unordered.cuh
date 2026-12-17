@@ -394,7 +394,7 @@ hybrid_unordered_dispatch_impl(
             // Wait all SMs' arrival
             #pragma unroll
             for (int i = thread_idx; i < kNumRanks + kNumExperts; i += kNumNotifyThreads) {
-                comm::timeout_while<kNumTimeoutCycles>([=](const bool& is_last_check) {
+                comm::unordered::timeout_while<kNumTimeoutCycles>(gin, [=](const bool& is_last_check) {
                     const auto status = ptx::ld_volatile<int64_t>(workspace_layout.get_notify_reduction_workspace_ptr() + i);
                     if ((status >> 32) == kNumSMs) {
                         // Encode and write into the send buffer
@@ -442,7 +442,7 @@ hybrid_unordered_dispatch_impl(
                 for (int j = 0; j < kNumScaleoutRanks; ++ j) {
                     const auto ptr = get_ptr_func(j);
                     int decoded;
-                    comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check){
+                    comm::unordered::timeout_while<kNumTimeoutCycles>(gin, [&](const bool& is_last_check){
                         decoded = math::encode_decode_positive(ptx::ld_acquire_sys<int>(ptr));
                         if (math::is_decoded_positive_ready(decoded))
                             return true;
@@ -507,7 +507,7 @@ hybrid_unordered_dispatch_impl(
             // NOTES: here we only care the prefix sum by scale-up peers (used for later epilogue), not all ranks
             EP_STATIC_ASSERT(kNumNotifyWarps == 0 or kNumScaleupRanks + kNumExpertsPerRank <= kNumNotifyWarps * 32,
                              "Insufficient notify threads");
-            comm::timeout_while<kNumTimeoutCycles>(thread_idx < kNumScaleupRanks + kNumExpertsPerRank,
+            comm::unordered::timeout_while<kNumTimeoutCycles>(gin, thread_idx < kNumScaleupRanks + kNumExpertsPerRank,
                 [&](const bool& is_last_check) {
                 const auto status = ptx::ld_volatile<int64_t>(workspace_layout.get_scaleup_rank_expert_count_ptr<false>() + thread_idx);
                 if ((status >> 32ull) == kNumScaleupRanks) {
@@ -897,7 +897,7 @@ hybrid_unordered_dispatch_impl(
             recv_scaleout_rank_idx = hi_mask ? ptx::ffs(hi_mask) : ptx::ffs(wip_mask);
 
             // Wait for this rank to have data (or finish)
-            comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
+            comm::unordered::timeout_while<kNumTimeoutCycles>(gin, [&](const bool& is_last_check) {
                 const uint32_t arrived_or_finished =
                     stored_scaleout_tail_idx > stored_scaleout_old_tail_idx or stored_finish_flag > 0;
                 if (ptx::exchange(arrived_or_finished, recv_scaleout_rank_idx))
@@ -1164,7 +1164,7 @@ hybrid_unordered_dispatch_impl(
                                                             : 0;
             const int expected_k = ptx::reduce_add(my_subs_k);
             if (lane_idx == k and expected_k > 0) {
-                comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
+                comm::unordered::timeout_while<kNumTimeoutCycles>(gin, [&](const bool& is_last_check) {
                     const int64_t landed =
                         comm::unordered::signal_delta(gin.gin.readSignal(part_signal_id(k)), rx_part_base[k]);
                     if (landed >= static_cast<int64_t>(expected_k))
