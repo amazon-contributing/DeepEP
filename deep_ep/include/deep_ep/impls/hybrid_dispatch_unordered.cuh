@@ -301,6 +301,9 @@ hybrid_unordered_dispatch_impl(
     auto scaleout_recv_buffer = layout::BufferLayoutUnordered<false>(
         scaleout_token_layout, kNumScaleoutRanks, kNumChannels * kNumSlotsPerChannel, scaleout_send_buffer.get_buffer_end_ptr());
 
+    if constexpr (kDebugChecks & kDebugCheckSyncDelay)
+        diag::sync_delay<diag::kSyncDelayDispatchEntry>(rank_idx);
+
     // Flush the previous kernel's puts before this kernel writes `buffer`. Flush all the contexts, as
     // the previous kernel can use a different QP count. SM 0 does not flush, as in the hybrid barrier:
     // it runs the scale-up leg, and a flush on it delays that leg.
@@ -336,6 +339,9 @@ hybrid_unordered_dispatch_impl(
     comm::unordered::gpu_barrier<true, kNumScaleoutRanks, kNumScaleupRanks,
                                  kNumSMs, kNumThreads, kNumQPs, kNumTimeoutCycles, comm::kHybridDispatchTag0, false, true, true>(
         gin, workspace_layout, scaleout_rank_idx, scaleup_rank_idx, sm_idx, thread_idx);
+
+    if constexpr (kDebugChecks & kDebugCheckSyncDelay)
+        diag::sync_delay<diag::kSyncDelayDispatchAfterEntryBarrier>(rank_idx);
 
     // Init TMA for scale-out and forward warps
     ptx::arrival_phase phase = 0;
@@ -394,6 +400,9 @@ hybrid_unordered_dispatch_impl(
             // Wait all SMs' arrival
             #pragma unroll
             for (int i = thread_idx; i < kNumRanks + kNumExperts; i += kNumNotifyThreads) {
+                if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
+                    diag::sync_delay<diag::kSyncDelayDispatchNotifyGPU>(rank_idx);
+
                 comm::timeout_while<kNumTimeoutCycles>([=](const bool& is_last_check) {
                     const auto status = ptx::ld_volatile<int64_t>(workspace_layout.get_notify_reduction_workspace_ptr() + i);
                     if ((status >> 32) == kNumSMs) {
@@ -442,6 +451,9 @@ hybrid_unordered_dispatch_impl(
                 for (int j = 0; j < kNumScaleoutRanks; ++ j) {
                     const auto ptr = get_ptr_func(j);
                     int decoded;
+                    if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
+                        diag::sync_delay<diag::kSyncDelayDispatchNotifyScaleout>(rank_idx);
+
                     comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check){
                         decoded = math::encode_decode_positive(ptx::ld_acquire_sys<int>(ptr));
                         if (math::is_decoded_positive_ready(decoded))
@@ -507,6 +519,9 @@ hybrid_unordered_dispatch_impl(
             // NOTES: here we only care the prefix sum by scale-up peers (used for later epilogue), not all ranks
             EP_STATIC_ASSERT(kNumNotifyWarps == 0 or kNumScaleupRanks + kNumExpertsPerRank <= kNumNotifyWarps * 32,
                              "Insufficient notify threads");
+            if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
+                diag::sync_delay<diag::kSyncDelayDispatchNotifyScaleup>(rank_idx);
+
             comm::timeout_while<kNumTimeoutCycles>(thread_idx < kNumScaleupRanks + kNumExpertsPerRank,
                 [&](const bool& is_last_check) {
                 const auto status = ptx::ld_volatile<int64_t>(workspace_layout.get_scaleup_rank_expert_count_ptr<false>() + thread_idx);
@@ -896,6 +911,9 @@ hybrid_unordered_dispatch_impl(
             const auto hi_mask = (wip_mask >> offset) << offset;
             recv_scaleout_rank_idx = hi_mask ? ptx::ffs(hi_mask) : ptx::ffs(wip_mask);
 
+            if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
+                diag::sync_delay<diag::kSyncDelayDispatchForward>(rank_idx);
+
             // Wait for this rank to have data (or finish)
             comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
                 const uint32_t arrived_or_finished =
@@ -1164,6 +1182,9 @@ hybrid_unordered_dispatch_impl(
                                                             : 0;
             const int expected_k = ptx::reduce_add(my_subs_k);
             if (lane_idx == k and expected_k > 0) {
+                if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
+                    diag::sync_delay<diag::kSyncDelayDispatchDrain>(rank_idx);
+
                 comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
                     const int64_t landed =
                         comm::unordered::signal_delta(gin.gin.readSignal(part_signal_id(k)), rx_part_base[k]);
@@ -1186,6 +1207,9 @@ hybrid_unordered_dispatch_impl(
             *workspace_layout.get_scaleout_channel_signaled_tail_ptr(channel_idx, lane_idx) = 0;
         __syncwarp();
     }
+
+    if constexpr (kDebugChecks & kDebugCheckSyncDelay)
+        diag::sync_delay<diag::kSyncDelayDispatchExit>(rank_idx);
 
     // Scale-up barrier to ensure data arrival
     // As scale-out tokens have already been consumed by forwarders, no need to do scale-out barrier again

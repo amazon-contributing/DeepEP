@@ -40,7 +40,7 @@ static dtype_t get_env(const std::string& name, const dtype_t& default_value = d
 // `EP_DEBUG_CHECKS` becomes the bit mask the kernels are compiled with, in three steps.
 //   environment string  ->  check names   ->  one bit per name  ->  mask
 //   ""  or "0"               no names                              0
-//   "1" or "all"             every name in `kDebugCheckNames`      all bits
+//   "1" or "all"             every name that is not by-name-only   their bits
 //   "queue,nanny"            {"queue", "nanny"}                    kDebugCheckGinQueue | kDebugCheckNanny
 // An unknown name stops here, before any kernel is compiled.
 static std::vector<std::string> debug_check_names(const std::string& value) {
@@ -49,7 +49,8 @@ static std::vector<std::string> debug_check_names(const std::string& value) {
         return names;
     if (value == "1" or value == "all") {
         for (const auto& check: kDebugCheckNames)
-            names.emplace_back(check.name);
+            if ((check.bit & kDebugChecksByNameOnly) == 0)
+                names.emplace_back(check.name);
         return names;
     }
     std::stringstream list(value);
