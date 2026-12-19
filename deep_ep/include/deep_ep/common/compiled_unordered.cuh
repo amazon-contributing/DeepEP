@@ -12,10 +12,18 @@
 
 #include <deep_ep/common/compiled.cuh>
 
+#ifndef EP_DEBUG_CHECKS
+#define EP_DEBUG_CHECKS 0
+#endif
+
 namespace deep_ep {
 
-// Debug checks that only the unordered kernels have. They share the mask of `EP_DEBUG_CHECKS` with the checks in
-// `compiled.cuh` and take the bits after them
+// Debug checks compiled into the unordered kernels. The host maps the names set in `EP_DEBUG_CHECKS` to these bits
+// (`get_debug_check_mask` in `csrc/kernels/elastic/debug_checks_unordered.hpp`) and passes the mask to the JIT.
+// The default build has none.
+constexpr int kDebugChecks = EP_DEBUG_CHECKS;
+constexpr int kDebugCheckGinQueue = 1 << 0;
+constexpr bool kReportGinQueue = (kDebugChecks & kDebugCheckGinQueue) != 0;
 constexpr int kDebugCheckTokens = 1 << 1;   // Scan each token in the dispatch and combine epilogues
 constexpr int kDebugCheckTokenSync = 1 << 2;   // Check the GIN signals at the entry of the unordered kernels
 constexpr int kDebugCheckSyncDelay = 1 << 4;
@@ -23,7 +31,12 @@ constexpr int kDebugCheckSyncDelayWaits = 1 << 5;
 // `1` and `all` leave these checks off, as they change the timing of the kernels
 constexpr int kUnorderedDebugChecksByNameOnly = kDebugCheckSyncDelay | kDebugCheckSyncDelayWaits;
 
-constexpr DebugCheckName kUnorderedDebugCheckNames[] = {{"token_integrity", kDebugCheckTokens},
+struct DebugCheckName {
+    const char* name;
+    int bit;
+};
+constexpr DebugCheckName kUnorderedDebugCheckNames[] = {{"queue", kDebugCheckGinQueue},
+                                                       {"token_integrity", kDebugCheckTokens},
                                                        {"token_sync", kDebugCheckTokenSync},
                                                        {"sync_delay", kDebugCheckSyncDelay},
                                                        {"sync_delay_waits", kDebugCheckSyncDelayWaits}};
