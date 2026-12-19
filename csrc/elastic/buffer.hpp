@@ -1092,6 +1092,7 @@ public:
 
         UnorderedDispatchExtendedArgs unordered_args = {};
         if (nccl_context->use_unordered_hybrid_kernel) {
+            EP_HOST_ASSERT(num_qps <= nccl_context->num_allocated_qps and "more QPs than GIN contexts were allocated");
             const auto dispatch_token_layout = get_dispatch_token_layout(hidden, x.element_size(), num_sf_packs, num_topk);
             const bool forward_double_buffer_fits = dispatch_tma_pool_fits(
                 kNumDispatchBuffersPerChannel, num_channels_per_sm, dispatch_token_layout.get_num_bytes<true>(),
@@ -1442,6 +1443,7 @@ public:
 
         UnorderedCombineExtendedArgs unordered_args = {};
         if (nccl_context->use_unordered_hybrid_kernel) {
+            EP_HOST_ASSERT(num_qps <= nccl_context->num_allocated_qps and "more QPs than GIN contexts were allocated");
             unordered_args = {
                 .token_map_at_dispatch = token_map_at_dispatch_ptr,
                 .num_combined_tokens = num_combined_tokens,
