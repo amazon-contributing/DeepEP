@@ -16,6 +16,7 @@
 #include <nccl_device.h>
 
 #include <deep_ep/common/comm.cuh>
+#include <deep_ep/common/compiled_unordered.cuh>
 #include <deep_ep/common/qp_mapping_unordered.cuh>
 
 // Channel-to-QP mapping and GIN barrier for the unordered hybrid kernels
