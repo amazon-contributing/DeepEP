@@ -1100,7 +1100,8 @@ public:
                 .token_map_at_dispatch = token_map_at_dispatch_ptr,
                 .gin_indexed_signals_cnt = nccl_context->gin_config_unordered.gin_indexed_signals_cnt,
                 .double_buffer_forward = not prefer_overlap_with_compute or forward_double_buffer_fits,
-                .allow_multiple_reduction = allow_multiple_reduction, .do_expand = do_expand};
+                .allow_multiple_reduction = allow_multiple_reduction, .do_expand = do_expand,
+                .debug_checks = get_debug_check_mask()};
         }
 
         // Do dispatch into the buffers (with SM limitation)
@@ -1253,6 +1254,22 @@ public:
 
         // Launch copy kernels with full SMs
         stream_control_before_epilogue(previous_event_before_epilogue);
+        if (nccl_context->use_unordered_hybrid_kernel) {
+            launch_unordered_dispatch_copy_epilogue(
+                buffer, workspace,
+                psum_num_recv_tokens_per_scaleup_rank.data_ptr<int>(), psum_num_recv_tokens_per_expert.data_ptr<int>(),
+                recv_x.data_ptr(), recv_sf_ptr, recv_topk_idx_ptr, recv_topk_weights_ptr,
+                recv_src_metadata.data_ptr<int>(), channel_linked_list_ptr, num_unaligned_recv_tokens_per_expert_ptr,
+                num_recv_tokens, num_max_tokens_per_rank, num_hidden_bytes,
+                num_sf_packs, recv_sf_token_stride, recv_sf_hidden_stride,
+                num_experts, num_topk, expert_alignment,
+                nccl_context->scaleout_rank_idx, nccl_context->scaleup_rank_idx,
+                nccl_context->num_scaleout_ranks, nccl_context->num_scaleup_ranks,
+                jit::device_runtime->get_num_sms(), jit::device_runtime->get_num_smem_bytes(),
+                num_channels, do_expand, cached_mode, do_zero_padding,
+                get_debug_check_mask(), comm_stream);
+        }
+        if (not nccl_context->use_unordered_hybrid_kernel)
         launch_dispatch_copy_epilogue(buffer, workspace,
                                       psum_num_recv_tokens_per_scaleup_rank.data_ptr<int>(),
                                       psum_num_recv_tokens_per_expert.data_ptr<int>(),
@@ -1272,7 +1289,6 @@ public:
                                       num_channels,
                                       do_expand, cached_mode,
                                       do_zero_padding,
-                                      nccl_context->use_unordered_hybrid_kernel,
                                       comm_stream);
 
         // Stream control
@@ -1429,7 +1445,8 @@ public:
             unordered_args = {
                 .token_map_at_dispatch = token_map_at_dispatch_ptr,
                 .num_combined_tokens = num_combined_tokens,
-                .num_channels = num_channels};
+                .num_channels = num_channels,
+                .debug_checks = get_debug_check_mask()};
         }
 
         // Push data into remote buffers
