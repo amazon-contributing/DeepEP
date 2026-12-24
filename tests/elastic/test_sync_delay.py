@@ -134,8 +134,9 @@ def test_sync_delay(buffer: deep_ep.ElasticBuffer, args: argparse.Namespace):
 # noinspection PyShadowingNames
 @torch.inference_mode()
 def test_loop(local_rank: int, num_local_ranks: int, args: argparse.Namespace):
-    # The flag must be set before the first kernel compiles
+    # The flags must be set before the first kernel compiles. Only the unordered kernels have the delay points
     os.environ['EP_DEBUG_CHECKS'] = args.check
+    os.environ['EP_HYBRID_KERNEL'] = os.environ.get('EP_HYBRID_KERNEL') or 'unordered'
     rank_idx, num_ranks, group = init_dist(local_rank, num_local_ranks)
     buffer = deep_ep.ElasticBuffer(group,
                                    num_max_tokens_per_rank=args.num_tokens,

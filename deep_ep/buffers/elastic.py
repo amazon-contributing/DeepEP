@@ -277,9 +277,8 @@ class ElasticBuffer:
             allow_multiple_reduction: whether to allow multiple reductions in combine.
             prefer_overlap_with_compute: whether to prefer overlapping communication with compute.
             sl_idx: the RDMA service level index, can be overridden by `EP_OVERRIDE_RDMA_SL` env var.
-            num_allocated_qps: the number of GIN contexts (each one data QP plus a share of the signal budget)
-                to allocate for RDMA (0 for automatic). On the unordered path this is best effort: a value
-                outside the supported range is clamped with a warning.
+            num_allocated_qps: the number of QPs to allocate for RDMA (0 for automatic).
+                With `EP_HYBRID_KERNEL=unordered` in hybrid mode it counts GIN contexts, and a value out of range is clamped with a warning.
             num_cpu_timeout_secs: CPU-side timeout in seconds for CPU sync.
             num_gpu_timeout_secs: GPU-side timeout in seconds for GPU operations.
             explicitly_destroy: If this flag is set to True, you need to explicitly call `destroy()` to release resources;
@@ -356,6 +355,7 @@ class ElasticBuffer:
                 num_allocated_qps = 65 if check_fast_rdma_atomic_support() else 129
             else:
                 num_allocated_qps = 17
+        self.num_allocated_qps = num_allocated_qps
 
         # Create CPU communicator (exchange POSIX FD handles for CPU segments)
         cpu_comm = []
@@ -376,11 +376,6 @@ class ElasticBuffer:
                                         num_cpu_timeout_secs, num_gpu_timeout_secs,
                                         self.explicitly_destroy)
 
-        self.num_allocated_qps = self.runtime.get_num_allocated_qps() \
-            if self.allow_hybrid_mode and hybrid_kernel == 'unordered' else num_allocated_qps
-        assert self.num_allocated_qps >= 1, \
-            f'runtime returned num_allocated_qps={self.num_allocated_qps}: the QP count was never resolved'
-
         # Logical rank indices
         self.num_scaleout_ranks, self.num_scaleup_ranks = self.get_logical_domain_size()
         self.scaleout_rank_idx = self.rank_idx // self.num_scaleup_ranks
@@ -391,6 +386,9 @@ class ElasticBuffer:
 
         self.unordered_hybrid_kernel = self.allow_hybrid_mode and hybrid_kernel == 'unordered'
         if self.unordered_hybrid_kernel:
+            self.num_allocated_qps = self.runtime.get_num_allocated_qps()
+            assert self.num_allocated_qps >= 1, \
+                f'runtime returned num_allocated_qps={self.num_allocated_qps}: the QP count was never resolved'
             num_gin_qp_budget, num_max_gin_contexts = 256, 41
             num_qps_per_gin_context = self.num_scaleout_ranks + 1
             self._num_max_qps = min(num_gin_qp_budget // num_qps_per_gin_context, num_max_gin_contexts)
@@ -798,6 +796,9 @@ class ElasticBuffer:
         assert num_scaleout_topk == 0
 
         # Get bandwidth
+        if rdma_gbs == 0 and self.num_rdma_ranks > 1 and self.unordered_hybrid_kernel:
+            from ..utils.envs_unordered import _get_unordered_rdma_gbs
+            rdma_gbs = _get_unordered_rdma_gbs()
         if rdma_gbs == 0 and self.num_rdma_ranks > 1:
             rdma_gbs = get_rdma_gbs()
         if nvlink_gbs == 0:
