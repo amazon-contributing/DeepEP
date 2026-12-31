@@ -453,7 +453,7 @@ hybrid_unordered_dispatch_impl(
                 if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
                     diag::sync_delay<diag::kSyncDelayDispatchNotifyGPU>(rank_idx);
 
-                comm::timeout_while<kNumTimeoutCycles>([=](const bool& is_last_check) {
+                comm::unordered::timeout_while<kNumTimeoutCycles>(gin, [=](const bool& is_last_check) {
                     const auto status = ptx::ld_volatile<int64_t>(workspace_layout.get_notify_reduction_workspace_ptr() + i);
                     if ((status >> 32) == kNumSMs) {
                         // Encode and write into the send buffer
@@ -508,7 +508,7 @@ hybrid_unordered_dispatch_impl(
                     if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
                         diag::sync_delay<diag::kSyncDelayDispatchNotifyScaleout>(rank_idx);
 
-                    comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check){
+                    comm::unordered::timeout_while<kNumTimeoutCycles>(gin, [&](const bool& is_last_check){
                         decoded = math::encode_decode_positive(ptx::ld_acquire_sys<int>(ptr));
                         if (math::is_decoded_positive_ready(decoded))
                             return true;
@@ -576,7 +576,7 @@ hybrid_unordered_dispatch_impl(
             if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
                 diag::sync_delay<diag::kSyncDelayDispatchNotifyScaleup>(rank_idx);
 
-            comm::timeout_while<kNumTimeoutCycles>(thread_idx < kNumScaleupRanks + kNumExpertsPerRank,
+            comm::unordered::timeout_while<kNumTimeoutCycles>(gin, thread_idx < kNumScaleupRanks + kNumExpertsPerRank,
                 [&](const bool& is_last_check) {
                 const auto status = ptx::ld_volatile<int64_t>(workspace_layout.get_scaleup_rank_expert_count_ptr<false>() + thread_idx);
                 if ((status >> 32ull) == kNumScaleupRanks) {
@@ -989,7 +989,7 @@ hybrid_unordered_dispatch_impl(
                 diag::sync_delay<diag::kSyncDelayDispatchForward>(rank_idx);
 
             // Wait for this rank to have data (or finish)
-            comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
+            comm::unordered::timeout_while<kNumTimeoutCycles>(gin, [&](const bool& is_last_check) {
                 const uint32_t arrived_or_finished =
                     stored_scaleout_tail_idx > stored_scaleout_old_tail_idx or stored_finish_flag > 0;
                 if (ptx::exchange(arrived_or_finished, recv_scaleout_rank_idx))
@@ -1259,7 +1259,7 @@ hybrid_unordered_dispatch_impl(
                 if constexpr (kDebugChecks & kDebugCheckSyncDelayWaits)
                     diag::sync_delay<diag::kSyncDelayDispatchDrain>(rank_idx);
 
-                comm::timeout_while<kNumTimeoutCycles>([&](const bool& is_last_check) {
+                comm::unordered::timeout_while<kNumTimeoutCycles>(gin, [&](const bool& is_last_check) {
                     const int64_t landed =
                         comm::unordered::signal_delta(gin.gin.readSignal(part_signal_id(k)), rx_part_base[k]);
                     if (landed >= static_cast<int64_t>(expected_k))

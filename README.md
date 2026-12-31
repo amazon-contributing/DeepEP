@@ -362,6 +362,7 @@ The library provides some environment variables, which may be useful:
         - `token_sync`: checks that the synchronization resources of DeepEP are in the expected state, and stops with an error if one is not. It adds a small amount of latency, so use it only when you debug
         - `sync_delay`: makes a random subset of the ranks of the unordered kernels wait up to about 1 ms at the kernel entry, after the entry barrier and before the dispatch's exit barrier, to test that a late rank does not change the result. It makes calls slower and changes their timing, so `1` and `all` leave it off. Set it by name, and use it only in tests
         - `sync_delay_waits`: the same wait before each timed wait that the unordered dispatch (five) and combine (three) run after their entry barrier, to test that a late step of a rank does not change the result. The entry flush and the barriers have no such point. `1` and `all` leave it off as well. Set it by name, and use it only in tests
+        - `abort_flag`: the unordered kernels read the abort flag of the NCCL communicator in their wait loops and stop with a report when it is set, instead of waiting for the timeout. It needs NCCL 2.33.0 or newer. It adds a small amount of time to the combine, so it is off by default
     - `EP_USE_NVIDIA_TOOLS`: `0` or `1`, skip internal profiling when running under external NVIDIA tools, `0` by default
     - `EP_DISABLE_BARRIER_PROFILING`: `0` or `1`, disable barrier-based communication profiling in benchmarks, `0` by default
 - Build
